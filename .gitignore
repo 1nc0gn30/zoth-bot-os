@@ -12,3 +12,5 @@ data/uploads/
 data/screenshots/
 public/*.apk
 *.log
+data/threads.json
+data/project_bots.json

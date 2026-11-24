@@ -128,17 +128,20 @@ def _summarize_thread(thread: dict[str, Any]) -> dict[str, Any]:
         "title": str(thread.get("title") or "Untitled Thread"),
         "engine": str(thread.get("engine") or "hermes"),
         "model": str(thread.get("model") or ""),
+        "bot_id": str(thread.get("bot_id") or ""),
         "updated_at": str(thread.get("updated_at") or ""),
         "created_at": str(thread.get("created_at") or ""),
         "message_count": len(msgs),
     }
 
 
-def list_threads() -> list[dict[str, Any]]:
+def list_threads(bot_id: str | None = None) -> list[dict[str, Any]]:
     """Return metadata summaries of all saved threads, most recently updated first."""
     with _LOCK:
-        store = _load_store_unlocked()
+        store = _load_unlocked_threads = _load_store_unlocked()
         summaries = [_summarize_thread(t) for t in store.values()]
+    if bot_id is not None and bot_id != "":
+        summaries = [s for s in summaries if s.get("bot_id") == bot_id]
     summaries.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
     return summaries
 
@@ -159,6 +162,7 @@ def get_thread(thread_id: str) -> dict[str, Any] | None:
             "title": str(found.get("title") or "Untitled Thread"),
             "engine": str(found.get("engine") or "hermes"),
             "model": str(found.get("model") or ""),
+            "bot_id": str(found.get("bot_id") or ""),
             "created_at": str(found.get("created_at") or ""),
             "updated_at": str(found.get("updated_at") or ""),
             "message_count": len(msgs),
@@ -189,6 +193,11 @@ def upsert_thread(payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
             if "model" in payload and payload.get("model") is not None
             else (existing.get("model") if existing else "")
         ).strip()
+        bot_id = str(
+            payload.get("bot_id")
+            if "bot_id" in payload and payload.get("bot_id") is not None
+            else (existing.get("bot_id") if existing else "")
+        ).strip()
 
         raw_title = str(payload.get("title") or "").strip()
         if not raw_title and existing and not messages:
@@ -201,6 +210,7 @@ def upsert_thread(payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
             "title": title,
             "engine": engine,
             "model": model,
+            "bot_id": bot_id,
             "created_at": created_at,
             "updated_at": now,
             "message_count": len(messages),

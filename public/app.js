@@ -47,7 +47,13 @@
     comfyStatus: null,
     activeMacroId: null,
     pendingHostAction: null,
-    tailscaleUrl: DEFAULT_TAILSCALE_URL
+    tailscaleUrl: DEFAULT_TAILSCALE_URL,
+    bots: [],
+    activeBotId: localStorage.getItem('zoth_bot_active_bot_id_v1') || '',
+    selectedBotDetail: null,
+    autoBotEnabled: true,
+    boltStatus: null,
+    boltSites: []
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -266,6 +272,8 @@
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
 
+    if (tabName === 'bots') loadBots();
+    if (tabName === 'bolt') loadBolt();
     if (tabName === 'convos') loadConvos();
     if (tabName === 'social') loadSocial();
     if (tabName === 'cove') loadCove();
@@ -596,6 +604,7 @@
           title: derivedTitle,
           engine: state.engine,
           model: state.model || '',
+          bot_id: state.activeBotId || '',
           messages: cleanMessages
         }
       });
@@ -934,6 +943,9 @@
         model: state.model || undefined,
         message: trimmed,
         prompt: trimmed,
+        bot_id: state.activeBotId || undefined,
+        auto_bot: state.autoBotEnabled,
+        history: state.messages.slice(-8).map((m) => ({ role: m.role, text: m.text || '' })),
         session_id: state.sessionId || undefined,
         reasoning_effort: state.engine === 'agy' ? state.effort : undefined,
         attachments: attachmentsSnapshot.map((a) => a.path || a.url || a.id)
@@ -942,6 +954,20 @@
       const res = await apiJson('/api/chat/run', { method: 'POST', body: payload });
       const jobId = res.job_id || res.jobId || res.id;
       if (res.session_id || res.sessionId) setSessionId(res.session_id || res.sessionId);
+
+      // Handle Auto-Bot creation or routing event
+      if (res.auto_bot_event && res.auto_bot_event.bot) {
+        const evtBot = res.auto_bot_event.bot;
+        setActiveBotId(evtBot.id, true);
+        loadBots(false);
+        const notice = $('#chat-autobot-notice');
+        if (notice) {
+          const verb = res.auto_bot_event.event === 'auto_created' ? 'Auto-created Project Bot' : 'Auto-routed to Project Bot';
+          notice.classList.remove('is-hidden');
+          notice.innerHTML = `<span>🤖 ${escapeHtml(verb)}: <strong>${escapeHtml(evtBot.name)}</strong> · memories tagged <code>${escapeHtml(evtBot.memory_tag)}</code></span><button type="button" class="ghost-btn ghost-btn--sm" data-inspect-bot="${escapeHtml(evtBot.id)}">Memories</button>`;
+        }
+        toast(`${res.auto_bot_event.event === 'auto_created' ? 'Created' : 'Routed to'} ${evtBot.name} (${evtBot.memory_tag})`);
+      }
 
       // Handle immediate synchronous response if backend didn't stream
       if (!jobId && (res.reply || res.response || res.text)) {
@@ -2950,6 +2976,129 @@
     // System
     $('#system-refresh-btn')?.addEventListener('click', loadSystemStatus);
     $('#sync-vault-btn')?.addEventListener('click', syncChronicleVault);
+
+    // Project Bots & Auto-Bot controls
+    $('#chat-bot-select')?.addEventListener('change', (e) => {
+      setActiveBotId(e.target.value || '', false);
+    });
+    $('#chat-autobot-toggle')?.addEventListener('click', toggleAutoBot);
+    $('#chat-bot-memory-chip')?.addEventListener('click', () => {
+      if (state.activeBotId) {
+        switchTab('bots');
+        selectBotDetail(state.activeBotId);
+      }
+    });
+    $('#chat-autobot-notice')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-inspect-bot]');
+      if (btn) {
+        switchTab('bots');
+        selectBotDetail(btn.dataset.inspectBot);
+      }
+    });
+    $('#bots-new-toggle-btn')?.addEventListener('click', () => {
+      $('#bot-create-card')?.classList.toggle('is-hidden');
+    });
+    $('#bot-create-cancel')?.addEventListener('click', () => {
+      $('#bot-create-card')?.classList.add('is-hidden');
+    });
+    $('#bot-create-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      createNewProjectBot();
+    });
+    $('#bots-scan-btn')?.addEventListener('click', scanWorkspaceForBots);
+    $('#bots-scan-close')?.addEventListener('click', () => {
+      $('#bots-scan-card')?.classList.add('is-hidden');
+    });
+    $('#bots-scan-list')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-promote-project]');
+      if (btn) promoteScannedProject(Number(btn.dataset.promoteProject));
+    });
+    $('#bots-list')?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-bot-id]');
+      if (card) selectBotDetail(card.dataset.botId);
+    });
+    $('#bot-chat-btn')?.addEventListener('click', () => {
+      if (!state.selectedBotDetail) return;
+      const b = state.selectedBotDetail;
+      setActiveBotId(b.id, false);
+      if (b.default_engine && ['hermes', 'agy', 'cove'].includes(b.default_engine)) {
+        setEngine(b.default_engine);
+      }
+      switchTab('chat');
+      $('#chat-input')?.focus();
+      toast(`Chatting as ${b.name} (${b.memory_tag})`);
+    });
+    $('#bot-delete-btn')?.addEventListener('click', deleteSelectedBot);
+    $('#bot-memory-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      addBotMemoryFromForm();
+    });
+    $('#bot-memory-search')?.addEventListener('input', (e) => {
+      if (state.selectedBotDetail) renderBotMemories(state.selectedBotDetail.memories || [], e.target.value);
+    });
+    $('#bot-memory-list')?.addEventListener('click', (e) => {
+      const pinBtn = e.target.closest('[data-pin-mem]');
+      if (pinBtn) return togglePinBotMemory(pinBtn.dataset.pinMem);
+      const delBtn = e.target.closest('[data-del-mem]');
+      if (delBtn) return deleteBotMemoryItem(delBtn.dataset.delMem);
+    });
+
+    // Zoth Bolt (real bolt.diy) One-Shot Local Business Netlify Factory
+    $('#bolt-refresh-btn')?.addEventListener('click', loadBolt);
+    $('#bolt-primary-picker')?.addEventListener('input', (e) => {
+      const hex = $('#bolt-primary-hex');
+      if (hex) hex.value = e.target.value.toUpperCase();
+    });
+    $('#bolt-primary-hex')?.addEventListener('input', (e) => {
+      const pk = $('#bolt-primary-picker');
+      if (pk && /^#[0-9a-fA-F]{6}$/.test(e.target.value.trim())) pk.value = e.target.value.trim();
+    });
+    $('#bolt-accent-picker')?.addEventListener('input', (e) => {
+      const hex = $('#bolt-accent-hex');
+      if (hex) hex.value = e.target.value.toUpperCase();
+    });
+    $('#bolt-accent-hex')?.addEventListener('input', (e) => {
+      const pk = $('#bolt-accent-picker');
+      if (pk && /^#[0-9a-fA-F]{6}$/.test(e.target.value.trim())) pk.value = e.target.value.trim();
+    });
+    $('#bolt-palette-swatches')?.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-pal-primary]');
+      if (!chip) return;
+      const p = chip.dataset.palPrimary;
+      const a = chip.dataset.palAccent;
+      const st = chip.dataset.palStyle;
+      if ($('#bolt-primary-picker')) $('#bolt-primary-picker').value = p;
+      if ($('#bolt-primary-hex')) $('#bolt-primary-hex').value = p;
+      if ($('#bolt-accent-picker')) $('#bolt-accent-picker').value = a;
+      if ($('#bolt-accent-hex')) $('#bolt-accent-hex').value = a;
+      if ($('#bolt-hero-style') && st) $('#bolt-hero-style').value = st;
+    });
+    $('#bolt-oneshot-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitBoltLocalBusiness(false);
+    });
+    $('#bolt-deploy-btn')?.addEventListener('click', () => submitBoltLocalBusiness(true));
+    $('#bolt-result-box')?.addEventListener('click', (e) => {
+      const botBtn = e.target.closest('[data-open-bot-chat]');
+      if (botBtn) {
+        setActiveBotId(botBtn.dataset.openBotChat, false);
+        switchTab('chat');
+        $('#chat-input')?.focus();
+      }
+    });
+    $('#bolt-sites-list')?.addEventListener('click', (e) => {
+      const depBtn = e.target.closest('[data-bolt-deploy]');
+      if (depBtn) return deployBoltSite(depBtn.dataset.boltDeploy, depBtn);
+      const botBtn = e.target.closest('[data-bolt-open-bot]');
+      if (botBtn) {
+        setActiveBotId(botBtn.dataset.boltOpenBot, false);
+        switchTab('chat');
+        $('#chat-input')?.focus();
+        return;
+      }
+      const delBtn = e.target.closest('[data-bolt-delete]');
+      if (delBtn) return deleteBoltSite(delBtn.dataset.boltDelete);
+    });
     $('#copy-tailscale-btn')?.addEventListener('click', () => {
       copyText(state.tailscaleUrl, 'Tailscale Phone URL copied');
     });
@@ -2995,7 +3144,489 @@
     }
   }
 
+  // --------------------------------------------------------------------------
+  // 02 · PROJECT BOTS & BOT-TAGGED MEMORIES
+  // --------------------------------------------------------------------------
+
+  let lastScannedProjects = [];
+
+  function setActiveBotId(botId, silent = false) {
+    state.activeBotId = botId || '';
+    try {
+      if (state.activeBotId) localStorage.setItem('zoth_bot_active_bot_id_v1', state.activeBotId);
+      else localStorage.removeItem('zoth_bot_active_bot_id_v1');
+    } catch {}
+    renderChatBotBar();
+    if (!silent) {
+      const b = state.bots.find((x) => x.id === state.activeBotId);
+      if (b) toast(`Active Bot: ${b.name} (${b.memory_tag})`);
+    }
+  }
+
+  function renderChatBotBar() {
+    const sel = $('#chat-bot-select');
+    const toggleBtn = $('#chat-autobot-toggle');
+    const chip = $('#chat-bot-memory-chip');
+    if (sel) {
+      const opts = ['<option value="">Global Deck (Auto-detect projects)</option>'];
+      (state.bots || []).forEach((b) => {
+        const selected = b.id === state.activeBotId ? ' selected' : '';
+        opts.push(
+          `<option value="${escapeHtml(b.id)}"${selected}>${escapeHtml(b.name)} (${escapeHtml(b.memory_tag)} · ${Number(b.memory_count || 0)} mems)</option>`
+        );
+      });
+      sel.innerHTML = opts.join('');
+      sel.value = state.bots.some((b) => b.id === state.activeBotId) ? state.activeBotId : '';
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = state.autoBotEnabled ? 'Auto-Bot: ON' : 'Auto-Bot: OFF';
+      toggleBtn.classList.toggle('is-active', Boolean(state.autoBotEnabled));
+      toggleBtn.setAttribute('aria-pressed', state.autoBotEnabled ? 'true' : 'false');
+    }
+    if (chip) {
+      const active = state.bots.find((b) => b.id === state.activeBotId);
+      chip.classList.toggle('is-hidden', !active);
+      if (active) {
+        chip.textContent = `${active.memory_tag} · ${Number(active.memory_count || 0)} mems`;
+      }
+    }
+  }
+
+  async function toggleAutoBot() {
+    const next = !state.autoBotEnabled;
+    try {
+      const res = await apiJson('/api/bots/settings', {
+        method: 'POST',
+        body: { auto_bot_enabled: next }
+      });
+      state.autoBotEnabled = Boolean(res.auto_bot_enabled);
+      renderChatBotBar();
+      toast(`Auto-Bot ${state.autoBotEnabled ? 'enabled' : 'paused'}`);
+    } catch (err) {
+      toast(`Failed to update Auto-Bot: ${err.message}`);
+    }
+  }
+
+  async function loadBots(refreshDetail = true) {
+    try {
+      const data = await apiJson('/api/bots');
+      state.bots = Array.isArray(data.bots) ? data.bots : [];
+      state.autoBotEnabled = Boolean(data.auto_bot_enabled ?? true);
+      if (state.activeBotId && !state.bots.some((b) => b.id === state.activeBotId)) {
+        state.activeBotId = '';
+      }
+      renderChatBotBar();
+      const countEl = $('#bots-count');
+      if (countEl) countEl.textContent = String(state.bots.length);
+
+      const list = $('#bots-list');
+      if (list) {
+        if (!state.bots.length) {
+          list.innerHTML = '<div class="empty-inline">No Project Bots yet. Chat with Auto-Bot ON, build a Bolt Local Business site, or tap Scan ~/NullAITech.</div>';
+        } else {
+          list.innerHTML = state.bots.map((b) => `
+            <article class="bot-card${state.selectedBotDetail?.id === b.id ? ' is-selected' : ''}" data-bot-id="${escapeHtml(b.id)}">
+              <div class="bot-card-top">
+                <span class="bot-card-title">
+                  <span class="bot-swatch" style="background:${escapeHtml(b.color || '#0E4B39')};border-color:${escapeHtml(b.accent_color || '#D4AF37')}"></span>
+                  <span>${escapeHtml(b.name)}</span>
+                </span>
+                <span class="bot-tag-code">${escapeHtml(b.memory_tag)}</span>
+              </div>
+              <div class="list-card-sub">${escapeHtml(b.tagline || b.domain || b.project_path || 'Dedicated project bot')}</div>
+              <div class="list-card-meta">
+                <span>${Number(b.memory_count || 0)} memories (${Number(b.pinned_memory_count || 0)} pinned)</span>
+                ${b.auto_created ? '<span class="count-pill">AUTO</span>' : ''}
+              </div>
+            </article>
+          `).join('');
+        }
+      }
+      if (refreshDetail && state.selectedBotDetail) {
+        await selectBotDetail(state.selectedBotDetail.id);
+      }
+    } catch (err) {
+      const list = $('#bots-list');
+      if (list) list.innerHTML = `<div class="empty-inline">Unable to load Project Bots: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function selectBotDetail(botId) {
+    try {
+      const res = await apiJson(`/api/bots/${encodeURIComponent(botId)}`);
+      const b = res.bot;
+      if (!b) return;
+      state.selectedBotDetail = b;
+      $('#bot-empty-state')?.classList.add('is-hidden');
+      $('#bot-workspace')?.classList.remove('is-hidden');
+      $('#bot-detail-tag').textContent = `${b.memory_tag} · ${(b.default_engine || 'hermes').toUpperCase()}`;
+      $('#bot-detail-name').textContent = b.name;
+      const metaParts = [];
+      if (b.domain) metaParts.push(`Domain: https://${b.domain}/`);
+      if (b.project_path) metaParts.push(`Path: ${b.project_path}`);
+      if (b.tagline) metaParts.push(b.tagline);
+      $('#bot-detail-meta').textContent = metaParts.join(' · ');
+      renderBotMemories(b.memories || [], $('#bot-memory-search')?.value || '');
+      $$('#bots-list .bot-card').forEach((c) => c.classList.toggle('is-selected', c.dataset.botId === b.id));
+    } catch (err) {
+      toast(`Failed to load bot: ${err.message}`);
+    }
+  }
+
+  function renderBotMemories(memories, filterQuery = '') {
+    const list = $('#bot-memory-list');
+    if (!list) return;
+    const q = (filterQuery || '').trim().toLowerCase();
+    const filtered = q
+      ? memories.filter((m) => `${m.content || ''} ${m.kind || ''} ${m.tag || ''}`.toLowerCase().includes(q))
+      : memories;
+    if (!filtered.length) {
+      list.innerHTML = `<div class="empty-inline">${q ? 'No tagged memories match that filter.' : 'No tagged memories yet. Add one above or chat as this bot.'}</div>`;
+      return;
+    }
+    list.innerHTML = filtered.map((m) => `
+      <article class="memory-card${m.pinned ? ' is-pinned' : ''}">
+        <div class="memory-card-head">
+          <span><code>${escapeHtml(m.tag || '')}</code> · <strong>${escapeHtml((m.kind || 'fact').toUpperCase())}</strong> · ${escapeHtml(formatTime(m.created_at))}</span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="ghost-btn ghost-btn--sm" data-pin-mem="${escapeHtml(m.id)}">${m.pinned ? 'Unpin' : 'Pin'}</button>
+            <button type="button" class="ghost-btn ghost-btn--sm" data-del-mem="${escapeHtml(m.id)}">✕</button>
+          </div>
+        </div>
+        <div class="memory-card-body">${escapeHtml(m.content || '')}</div>
+      </article>
+    `).join('');
+  }
+
+  async function createNewProjectBot() {
+    const name = ($('#bot-new-name')?.value || '').trim();
+    if (!name) return;
+    try {
+      const res = await apiJson('/api/bots', {
+        method: 'POST',
+        body: {
+          name,
+          domain: ($('#bot-new-domain')?.value || '').trim(),
+          project_path: ($('#bot-new-path')?.value || '').trim(),
+          default_engine: $('#bot-new-engine')?.value || 'hermes',
+          tagline: ($('#bot-new-tagline')?.value || '').trim(),
+          initial_memory: ($('#bot-new-memory')?.value || '').trim()
+        }
+      });
+      $('#bot-create-form')?.reset();
+      $('#bot-create-card')?.classList.add('is-hidden');
+      await loadBots(false);
+      if (res.bot?.id) await selectBotDetail(res.bot.id);
+      toast(`Project Bot ready: ${res.bot?.name || name}`);
+    } catch (err) {
+      toast(`Create bot failed: ${err.message}`);
+    }
+  }
+
+  async function scanWorkspaceForBots() {
+    const card = $('#bots-scan-card');
+    const list = $('#bots-scan-list');
+    if (!card || !list) return;
+    card.classList.remove('is-hidden');
+    list.innerHTML = '<div class="empty-inline">Scanning ~/NullAITech projects…</div>';
+    try {
+      const data = await apiJson('/api/bots/scan');
+      lastScannedProjects = Array.isArray(data.projects) ? data.projects : [];
+      if (!lastScannedProjects.length) {
+        list.innerHTML = '<div class="empty-inline">No workspace projects detected.</div>';
+        return;
+      }
+      list.innerHTML = lastScannedProjects.map((p, idx) => `
+        <div class="scan-project-tile">
+          <div>
+            <div class="bot-card-title">
+              <span class="bot-swatch" style="background:${escapeHtml(p.color || '#0E4B39')};border-color:${escapeHtml(p.accent_color || '#D4AF37')}"></span>
+              <span>${escapeHtml(p.name)}</span>
+            </div>
+            <div class="list-card-sub">${escapeHtml(p.domain || p.project_path)}</div>
+          </div>
+          <button type="button" class="${p.already_bot ? 'ghost-btn ghost-btn--sm' : 'btn-primary'}" data-promote-project="${idx}" ${p.already_bot ? 'disabled' : ''}>
+            ${p.already_bot ? '✓ Bot Active' : '+ Make Bot'}
+          </button>
+        </div>
+      `).join('');
+    } catch (err) {
+      list.innerHTML = `<div class="empty-inline">Scan failed: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function promoteScannedProject(idx) {
+    const proj = lastScannedProjects[idx];
+    if (!proj) return;
+    try {
+      const res = await apiJson('/api/bots', {
+        method: 'POST',
+        body: {
+          id: proj.id,
+          name: proj.name,
+          tagline: proj.tagline,
+          project_path: proj.project_path,
+          domain: proj.domain,
+          color: proj.color,
+          accent_color: proj.accent_color,
+          auto_created: true,
+          initial_memory: `Promoted from workspace scan (${proj.project_path}${proj.domain ? ` · https://${proj.domain}/` : ''}).`
+        }
+      });
+      await loadBots(false);
+      if (res.bot?.id) await selectBotDetail(res.bot.id);
+      scanWorkspaceForBots();
+      toast(`Created ${proj.name} Bot (${res.bot?.memory_tag})`);
+    } catch (err) {
+      toast(`Promote failed: ${err.message}`);
+    }
+  }
+
+  async function addBotMemoryFromForm() {
+    if (!state.selectedBotDetail) return;
+    const inp = $('#bot-memory-input');
+    const content = (inp?.value || '').trim();
+    if (!content) return;
+    try {
+      await apiJson(`/api/bots/${encodeURIComponent(state.selectedBotDetail.id)}/memories`, {
+        method: 'POST',
+        body: {
+          content,
+          kind: $('#bot-memory-kind')?.value || 'fact',
+          pinned: Boolean($('#bot-memory-pin')?.checked)
+        }
+      });
+      if (inp) inp.value = '';
+      await loadBots(true);
+      toast(`Tagged memory saved (${state.selectedBotDetail.memory_tag})`);
+    } catch (err) {
+      toast(`Save memory failed: ${err.message}`);
+    }
+  }
+
+  async function togglePinBotMemory(memId) {
+    if (!state.selectedBotDetail) return;
+    try {
+      await apiJson(`/api/bots/${encodeURIComponent(state.selectedBotDetail.id)}/memories/${encodeURIComponent(memId)}/pin`, {
+        method: 'POST',
+        body: {}
+      });
+      await loadBots(true);
+    } catch (err) {
+      toast(`Pin update failed: ${err.message}`);
+    }
+  }
+
+  async function deleteBotMemoryItem(memId) {
+    if (!state.selectedBotDetail) return;
+    try {
+      await apiJson(`/api/bots/${encodeURIComponent(state.selectedBotDetail.id)}/memories/${encodeURIComponent(memId)}`, {
+        method: 'DELETE'
+      });
+      await loadBots(true);
+      toast('Memory deleted');
+    } catch (err) {
+      toast(`Delete failed: ${err.message}`);
+    }
+  }
+
+  async function deleteSelectedBot() {
+    if (!state.selectedBotDetail) return;
+    const id = state.selectedBotDetail.id;
+    try {
+      await apiJson(`/api/bots/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      state.selectedBotDetail = null;
+      $('#bot-workspace')?.classList.add('is-hidden');
+      $('#bot-empty-state')?.classList.remove('is-hidden');
+      await loadBots(false);
+      toast('Project Bot deleted');
+    } catch (err) {
+      toast(`Delete failed: ${err.message}`);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 03 · ZOTH BOLT (REAL bolt.diy :5173 + ONE-SHOT LOCAL BUSINESS NETLIFY)
+  // --------------------------------------------------------------------------
+
+  async function loadBolt() {
+    try {
+      const data = await apiJson('/api/bolt/status');
+      state.boltStatus = data;
+      state.boltSites = Array.isArray(data.sites) ? data.sites : [];
+
+      const pill = $('#bolt-engine-pill');
+      const boltOnline = Boolean(data.bolt?.online && data.bolt?.is_bolt_diy);
+      if (pill) {
+        pill.textContent = boltOnline ? 'BOLT.DIY LIVE' : 'BOLT OFFLINE';
+        pill.className = `status-pill ${boltOnline ? 'is-ok' : 'is-err'}`;
+      }
+      const nPill = $('#bolt-netlify-pill');
+      if (nPill) {
+        nPill.textContent = data.netlify_cli?.logged_in ? 'Netlify Ready' : 'Netlify CLI';
+      }
+      const link = $('#bolt-open-workbench-link');
+      if (link && data.bolt?.url) link.href = data.bolt.url;
+
+      renderBoltSites();
+    } catch (err) {
+      const pill = $('#bolt-engine-pill');
+      if (pill) {
+        pill.textContent = 'UNREACHABLE';
+        pill.className = 'status-pill is-err';
+      }
+    }
+  }
+
+  function renderBoltSites() {
+    const countEl = $('#bolt-sites-count');
+    const list = $('#bolt-sites-list');
+    if (countEl) countEl.textContent = String(state.boltSites.length);
+    if (!list) return;
+    if (!state.boltSites.length) {
+      list.innerHTML = '<div class="empty-inline">No one-shot local business sites generated yet. Fill in company name, colors, and tagline to synthesize one.</div>';
+      return;
+    }
+    list.innerHTML = state.boltSites.map((s) => `
+      <article class="bolt-site-card">
+        <div class="bot-card-top">
+          <span class="bot-card-title">
+            <span class="bot-swatch" style="background:${escapeHtml(s.primaryColor)};border-color:${escapeHtml(s.accentColor)}"></span>
+            <span>${escapeHtml(s.companyName)}</span>
+          </span>
+          <span class="count-pill">${escapeHtml(s.category || 'local')}</span>
+        </div>
+        <div class="list-card-sub">${escapeHtml(s.tagline || s.city || '')}</div>
+        ${s.live_url ? `<a class="site-url" href="${escapeHtml(s.live_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.live_url)}</a>` : ''}
+        <div class="bolt-site-actions">
+          <a class="ghost-btn ghost-btn--sm" href="${escapeHtml(s.preview_url)}" target="_blank" rel="noopener noreferrer">Preview</a>
+          <button type="button" class="btn-primary" style="padding:6px 12px;font-size:12px;" data-bolt-deploy="${escapeHtml(s.slug)}">${s.live_url ? 'Redeploy Netlify' : 'Deploy Netlify'}</button>
+          ${s.bot_id ? `<button type="button" class="ghost-btn ghost-btn--sm" data-bolt-open-bot="${escapeHtml(s.bot_id)}">Chat Bot</button>` : ''}
+          <button type="button" class="ghost-btn ghost-btn--sm" data-bolt-delete="${escapeHtml(s.slug)}" title="Delete generated site">✕</button>
+        </div>
+      </article>
+    `).join('');
+  }
+
+  async function submitBoltLocalBusiness(deployToNetlify) {
+    const companyName = ($('#bolt-company-name')?.value || '').trim();
+    const tagline = ($('#bolt-tagline')?.value || '').trim();
+    if (!companyName) {
+      toast('Enter a company name first');
+      return;
+    }
+
+    const rawServices = ($('#bolt-services')?.value || '').trim();
+    const services = rawServices
+      ? rawServices.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+          const [n, p, s] = line.split('|').map((x) => x.trim());
+          return {
+            name: n || 'Core Service',
+            price: Number(String(p || '').replace(/[^0-9.]/g, '')) || 95,
+            unit: 'flat rate',
+            summary: s || 'Straightforward local service with upfront pricing.'
+          };
+        })
+      : undefined;
+
+    const genBtn = $('#bolt-generate-btn');
+    const depBtn = $('#bolt-deploy-btn');
+    const box = $('#bolt-result-box');
+    if (genBtn) genBtn.disabled = true;
+    if (depBtn) depBtn.disabled = true;
+    if (box) {
+      box.className = 'inline-result';
+      box.textContent = deployToNetlify
+        ? `Synthesizing ${companyName} via Zoth Bolt (bolt.diy) & deploying to Netlify…`
+        : `Synthesizing ${companyName} via Zoth Bolt (bolt.diy)…`;
+    }
+
+    try {
+      const res = await apiJson('/api/bolt/local-business', {
+        method: 'POST',
+        body: {
+          companyName,
+          tagline,
+          primaryColor: ($('#bolt-primary-hex')?.value || '#0E4B39').trim(),
+          accentColor: ($('#bolt-accent-hex')?.value || '#D6A24A').trim(),
+          category: $('#bolt-category')?.value || 'home-services',
+          heroStyle: $('#bolt-hero-style')?.value || 'editorial-light',
+          city: ($('#bolt-city')?.value || 'Virginia Beach, VA').trim(),
+          zip: ($('#bolt-zip')?.value || '23451').trim(),
+          phone: ($('#bolt-phone')?.value || '').trim(),
+          email: ($('#bolt-email')?.value || '').trim(),
+          siteName: ($('#bolt-site-name')?.value || '').trim(),
+          services,
+          deploy: deployToNetlify,
+          auto_create_bot: Boolean($('#bolt-auto-bot')?.checked ?? true)
+        }
+      });
+
+      if (box) {
+        box.className = 'inline-result is-ok';
+        const parts = [
+          `<strong>✓ ${escapeHtml(companyName)} synthesized via ${escapeHtml(res.engine || 'bolt.diy')}</strong> (${(res.files || []).length} files saved)`,
+          `<a href="${escapeHtml(res.preview_url)}" target="_blank" rel="noopener noreferrer">Open Live Preview &rarr;</a>`
+        ];
+        if (res.live_url) {
+          parts.push(`Live Netlify: <a href="${escapeHtml(res.live_url)}" target="_blank" rel="noopener noreferrer"><strong>${escapeHtml(res.live_url)}</strong></a>`);
+        } else if (deployToNetlify && res.deploy && !res.deploy.ok) {
+          parts.push(`Deploy warning: ${escapeHtml(res.deploy.error || 'failed')}`);
+        }
+        if (res.bot?.id) {
+          parts.push(`<button type="button" class="ghost-btn ghost-btn--sm" data-open-bot-chat="${escapeHtml(res.bot.id)}">🤖 Chat as ${escapeHtml(res.bot.name)} (${escapeHtml(res.bot.memory_tag)})</button>`);
+        }
+        box.innerHTML = parts.join('<br>');
+      }
+      await Promise.allSettled([loadBolt(), loadBots(false)]);
+      toast(res.live_url ? `Live on Netlify: ${res.live_url}` : `${companyName} ready for preview`);
+    } catch (err) {
+      if (box) {
+        box.className = 'inline-result is-err';
+        box.textContent = `Generation failed: ${err.message}`;
+      }
+      toast(`Bolt Factory error: ${err.message}`);
+    } finally {
+      if (genBtn) genBtn.disabled = false;
+      if (depBtn) depBtn.disabled = false;
+    }
+  }
+
+  async function deployBoltSite(slug, btnEl) {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = 'Deploying…';
+    }
+    try {
+      const res = await apiJson(`/api/bolt/deploy/${encodeURIComponent(slug)}`, {
+        method: 'POST',
+        body: {}
+      });
+      toast(res.live_url ? `Deployed live: ${res.live_url}` : `Deployed ${slug}`);
+      await Promise.allSettled([loadBolt(), loadBots(false)]);
+    } catch (err) {
+      toast(`Netlify deploy failed: ${err.message}`);
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = 'Deploy Netlify';
+      }
+    }
+  }
+
+  async function deleteBoltSite(slug) {
+    try {
+      await apiJson(`/api/bolt/sites/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+      await loadBolt();
+      toast(`Removed ${slug}`);
+    } catch (err) {
+      toast(`Delete failed: ${err.message}`);
+    }
+  }
+
   function init() {
+    if (navigator.userAgent.includes('ZothBotOS-Android') || Boolean(window.ZothNative)) {
+      document.body.classList.add('is-android-shell');
+    }
     applyTheme(state.theme);
     restoreChatHistory();
     bindEvents();
@@ -3004,6 +3635,7 @@
     renderQrCode('#tailscale-qr', state.tailscaleUrl);
     applyShareSheetParams();
     loadModels();
+    loadBots(false);
     loadThreads(true);
     loadSystemStatus();
     registerServiceWorker();

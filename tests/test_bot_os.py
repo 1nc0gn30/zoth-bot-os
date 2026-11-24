@@ -55,9 +55,11 @@ def _http_json(
 
 
 @pytest.fixture(scope="module")
-def live_server() -> str:
+def live_server(tmp_path_factory: pytest.TempPathFactory) -> str:
     prev_test_mode = os.environ.get("ZOTH_BOT_TEST_MODE")
+    prev_reg = os.environ.get("ZOTH_BOT_REGISTRY_FILE")
     os.environ["ZOTH_BOT_TEST_MODE"] = "1"
+    os.environ["ZOTH_BOT_REGISTRY_FILE"] = str(tmp_path_factory.mktemp("bots") / "project_bots.json")
     bot_server.ensure_dirs()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), bot_server.ZothBotHandler)
     httpd.daemon_threads = True
@@ -74,6 +76,10 @@ def live_server() -> str:
             os.environ.pop("ZOTH_BOT_TEST_MODE", None)
         else:
             os.environ["ZOTH_BOT_TEST_MODE"] = prev_test_mode
+        if prev_reg is None:
+            os.environ.pop("ZOTH_BOT_REGISTRY_FILE", None)
+        else:
+            os.environ["ZOTH_BOT_REGISTRY_FILE"] = prev_reg
 
 
 def test_health_endpoint(live_server: str) -> None:
@@ -81,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.4.0"
+    assert data["version"] == "1.5.0"
     assert "tailscale_url" in data
 
 
@@ -259,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.4.0"
+    assert data["version"] == "1.5.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -411,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "1.4.0"
+    assert data["version"] == "1.5.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -549,9 +555,9 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "1.4.0"
+    assert data["version"] == "1.5.0"
     ids = {m["id"] for m in data["macros"]}
-    assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status"}
+    assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
 
 
 def test_macros_run_fleet_health_and_comfy(live_server: str) -> None:
@@ -610,8 +616,136 @@ def test_macros_run_rejects_unknown(live_server: str) -> None:
     assert st1 == 400
     assert d1["ok"] is False
     assert d1["error"] == "unknown_macro"
-    assert set(d1["allowed_macros"]) == {"fleet-health", "cove-summary", "social-queue", "comfy-status"}
+    assert set(d1["allowed_macros"]) == {
+        "fleet-health",
+        "cove-summary",
+        "social-queue",
+        "comfy-status",
+        "bolt-status",
+        "bots-summary",
+    }
 
     st2, d2 = _http_json(live_server, "/api/macros/run", method="POST", body={})
     assert st2 == 400
     assert d2["ok"] is False
+
+
+def test_project_bots_crud_and_tagged_memories(live_server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ZOTH_BOT_REGISTRY_FILE", str(tmp_path / "project_bots.json"))
+
+    # Create a dedicated Project Bot
+    st, data = _http_json(
+        live_server,
+        "/api/bots",
+        method="POST",
+        body={
+            "name": "Coastal Curb",
+            "domain": "coastalcurb.com",
+            "tagline": "Virginia Beach bin valet",
+            "initial_memory": "Canonical phone is (757) 295-8829.",
+        },
+    )
+    assert st == 201
+    bot = data["bot"]
+    assert bot["id"] == "coastal-curb"
+    assert bot["memory_tag"] == "bot:coastal-curb"
+    assert bot["memory_count"] == 1
+
+    # Add a tagged decision memory and search it
+    mst, mdata = _http_json(
+        live_server,
+        "/api/bots/coastal-curb/memories",
+        method="POST",
+        body={"content": "Keep pure curb. wordmark logo untouched.", "kind": "decision", "pinned": True},
+    )
+    assert mst == 201
+    mem_id = mdata["memory"]["id"]
+    assert mdata["memory"]["tag"] == "bot:coastal-curb"
+
+    sst, sdata = _http_json(live_server, "/api/bots/coastal-curb/memories?q=wordmark")
+    assert sst == 200
+    assert any(m["id"] == mem_id for m in sdata["memories"])
+
+    # Pin toggle + delete memory + delete bot
+    pst, pdata = _http_json(live_server, f"/api/bots/coastal-curb/memories/{mem_id}/pin", method="POST", body={})
+    assert pst == 200
+    assert pdata["memory"]["pinned"] is False
+
+    dst, ddata = _http_json(live_server, f"/api/bots/coastal-curb/memories/{mem_id}", method="DELETE")
+    assert dst == 200 and ddata["deleted"] is True
+
+    bdst, bddata = _http_json(live_server, "/api/bots/coastal-curb", method="DELETE")
+    assert bdst == 200 and bddata["deleted"] is True
+
+
+def test_auto_bot_creation_and_memory_injection_on_chat(
+    live_server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ZOTH_BOT_REGISTRY_FILE", str(tmp_path / "autobot.json"))
+
+    st, data = _http_json(
+        live_server,
+        "/api/chat/run",
+        method="POST",
+        body={
+            "engine": "hermes",
+            "prompt": "Build a Netlify website landing page and SEO schema for domain harborlineautospa.com",
+            "auto_bot": True,
+        },
+    )
+    assert st == 202
+    assert data["auto_bot_event"] is not None
+    assert data["auto_bot_event"]["event"] == "auto_created"
+    created_bot = data["bot"]
+    assert created_bot["memory_tag"].startswith("bot:")
+    assert data["bot_context"]["memories_injected"] >= 1
+
+    # Wait briefly for test-mode job completion and confirm auto-tagged memory persisted
+    time.sleep(0.6)
+    bst, bdata = _http_json(live_server, f"/api/bots/{created_bot['id']}/memories")
+    assert bst == 200
+    assert any(m["kind"] == "auto" and m["tag"] == created_bot["memory_tag"] for m in bdata["memories"])
+
+
+def test_bolt_local_business_oneshot_factory_and_preview(
+    live_server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ZOTH_BOT_REGISTRY_FILE", str(tmp_path / "bolt_bots.json"))
+    monkeypatch.setenv("ZOTH_BOLT_SITES_DIR", str(tmp_path / "bolt-sites"))
+
+    st, data = _http_json(
+        live_server,
+        "/api/bolt/local-business",
+        method="POST",
+        body={
+            "companyName": "Atlantic Breeze HVAC",
+            "tagline": "Same-day coastal heating & cooling repair in Virginia Beach.",
+            "primaryColor": "#123A6F",
+            "accentColor": "#E85D3F",
+            "category": "trades",
+            "city": "Virginia Beach, VA",
+            "zip": "23451",
+            "phone": "7572958829",
+            "deploy": True,
+            "auto_create_bot": True,
+        },
+    )
+    assert st == 201
+    assert data["ok"] is True
+    assert data["slug"] == "atlantic-breeze-hvac"
+    assert "index.html" in data["files"]
+    assert "netlify.toml" in data["files"]
+    assert data["live_url"].startswith("https://")
+    assert data["bot"]["id"] == "atlantic-breeze-hvac"
+    assert data["bot"]["memory_tag"] == "bot:atlantic-breeze-hvac"
+
+    # Verify live local preview route serves the generated HTML
+    with urllib.request.urlopen(f"{live_server}{data['preview_url']}", timeout=5.0) as resp:
+        assert resp.status == 200
+        html = resp.read().decode("utf-8", errors="replace")
+        assert "Atlantic Breeze HVAC" in html
+
+    # Verify quick macros for bolt-status & bots-summary
+    for mid in ("bolt-status", "bots-summary"):
+        mst, mdata = _http_json(live_server, "/api/macros/run", method="POST", body={"id": mid})
+        assert mst == 200 and mdata["ok"] is True

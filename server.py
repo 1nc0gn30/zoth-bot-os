@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -47,6 +47,8 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 import agent_runner
+import bolt_bridge
+import bot_registry
 import model_registry
 import thread_store
 
@@ -69,11 +71,14 @@ TOKEN_FILE = Path.home() / ".config" / "zoth" / "bot-os-token"
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB for base64 image uploads
 
 DAEMON_PROBES: list[dict[str, Any]] = [
+    {"id": "zoth-bolt", "name": "Zoth Bolt (bolt.diy)", "port": 5173, "path": "/api/health"},
     {"id": "zoth-studio", "name": "Zoth Studio v2", "port": 3000, "path": "/"},
-    {"id": "vite-dev", "name": "Vite Dev Server", "port": 5173, "path": "/"},
-    {"id": "hermes-gateway", "name": "Hermes Gateway", "port": 8152, "path": "/health"},
+    {"id": "hermes-gateway", "name": "Hermes / X-Connector", "port": 8152, "path": "/health"},
     {"id": "chronicle-vault", "name": "Chronicle Vault", "port": 8161, "path": "/health"},
-    {"id": "zoth-agent-hub", "name": "Zoth Hub / Comfy Bridge", "port": 8181, "path": "/"},
+    {"id": "zoth-agent-hub", "name": "Zoth Orchestrator / Comfy", "port": 8181, "path": "/"},
+    {"id": "azoth-local-agent", "name": "aZoth Local Agent", "port": 8136, "path": "/"},
+    {"id": "zoth-relay-mobile", "name": "Zoth Relay Mobile", "port": 8766, "path": "/"},
+    {"id": "zoth-vault-daemon", "name": "Zoth Vault Daemon", "port": 8787, "path": "/"},
     {"id": "agy-gateway", "name": "AGY Model Gateway", "port": 18000, "path": "/v1/models"},
 ]
 
@@ -186,6 +191,8 @@ def _build_system_status() -> dict[str, Any]:
             "social_engine": _load_optional_module("social_engine") is not None,
             "social_scheduler": _load_optional_module("social_scheduler") is not None,
             "cove_bridge": _load_optional_module("cove_bridge") is not None,
+            "bolt_bridge": True,
+            "bot_registry": True,
             "thread_store": True,
         },
         "timestamp": time.time(),
@@ -546,6 +553,18 @@ QUICK_MACROS: tuple[dict[str, str], ...] = (
         "description": "Live zoth-comfy status --json readiness, key source, and available presets.",
         "category": "media",
     },
+    {
+        "id": "bolt-status",
+        "name": "Zoth Bolt Status",
+        "description": "Live real bolt.diy (:5173) daemon health, Netlify CLI readiness, and Local Business Factory site count.",
+        "category": "bolt",
+    },
+    {
+        "id": "bots-summary",
+        "name": "Project Bots Summary",
+        "description": "Active dedicated Project Bots, auto-bot status, and total bot-tagged memories.",
+        "category": "bots",
+    },
 )
 
 QUICK_MACRO_IDS: tuple[str, ...] = tuple(m["id"] for m in QUICK_MACROS)
@@ -732,6 +751,58 @@ def _run_quick_macro(macro_id: str, server_port: int = 8190) -> tuple[int, dict[
                         "scheduler_running": scheduler_running,
                         "next_due": next_due,
                     },
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        if clean == "bolt-status":
+            health = bolt_bridge.check_bolt_health()
+            sites = bolt_bridge.list_generated_sites()
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": True,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "summary": (
+                        f"Zoth Bolt ({health.get('engine') or 'offline'}) "
+                        f"{'LIVE on :5173' if health.get('online') else 'OFFLINE'} · {len(sites)} local business site(s)"
+                    ),
+                    "metrics": [
+                        {"label": "Engine", "value": str(health.get("engine") or "OFFLINE")},
+                        {"label": "Status", "value": "LIVE" if health.get("online") else "DOWN"},
+                        {"label": "Generated Sites", "value": str(len(sites))},
+                        {"label": "Latency", "value": f"{health.get('latency_ms', 0)} ms"},
+                    ],
+                    "data": {"bolt": health, "sites_count": len(sites)},
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        if clean == "bots-summary":
+            listing = bot_registry.list_bots()
+            bots = listing.get("bots") or []
+            total_mems = sum(int(b.get("memory_count") or 0) for b in bots)
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": True,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "summary": (
+                        f"{len(bots)} Project Bot(s) · {total_mems} tagged memories · "
+                        f"Auto-Bot {'ON' if listing.get('auto_bot_enabled') else 'OFF'}"
+                    ),
+                    "metrics": [
+                        {"label": "Project Bots", "value": str(len(bots))},
+                        {"label": "Tagged Memories", "value": str(total_mems)},
+                        {"label": "Auto-Bot", "value": "ON" if listing.get("auto_bot_enabled") else "OFF"},
+                    ],
+                    "data": listing,
                     "duration_ms": duration_ms,
                     "timestamp": time.time(),
                 },
@@ -1444,7 +1515,9 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/threads":
-            threads = thread_store.list_threads()
+            qs = urllib.parse.parse_qs(parsed.query)
+            filter_bot = qs.get("bot_id", [""])[0].strip() if qs.get("bot_id") else None
+            threads = thread_store.list_threads(bot_id=filter_bot)
             self._send_json({"ok": True, "count": len(threads), "threads": threads})
             return
 
@@ -1498,6 +1571,14 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._proxy_vault("GET", f"/api/continuity/{sub}", parsed.query)
             return
 
+        # Project Bots & Zoth Bolt (bolt.diy) bridges
+        if path == "/api/bots" or path.startswith("/api/bots/"):
+            self._delegate_module("bot_registry", "GET", parsed)
+            return
+        if path == "/api/bolt" or path.startswith("/api/bolt/"):
+            self._delegate_module("bolt_bridge", "GET", parsed)
+            return
+
         # Optional delegated engines
         if path == "/api/social/schedule" or path.startswith("/api/social/schedule/"):
             self._delegate_module("social_scheduler", "GET", parsed)
@@ -1509,7 +1590,18 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._delegate_module("cove_bridge", "GET", parsed)
             return
 
-        # Media static mounts
+        # Media & Bolt Local Business Live Preview static mounts
+        if path.startswith("/bolt-preview/"):
+            rel = path[len("/bolt-preview/"):].lstrip("/")
+            parts = rel.split("/", 1)
+            slug = parts[0] if parts else ""
+            sub = parts[1] if len(parts) > 1 and parts[1] else "index.html"
+            site_root = bolt_bridge.get_sites_dir() / slug
+            if slug and site_root.is_dir():
+                self._serve_file(site_root, sub, fallback_index=True)
+                return
+            self._send_json({"ok": False, "error": "preview_site_not_found", "slug": slug}, HTTPStatus.NOT_FOUND)
+            return
         if path.startswith("/uploads/"):
             self._serve_file(UPLOADS_DIR, path[len("/uploads/"):], fallback_index=False)
             return
@@ -1555,19 +1647,88 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         if path in {"/api/chat/run", "/api/chat"}:
             try:
                 body = self._read_json_body()
+                raw_prompt = str(body.get("prompt") or body.get("message") or "")
                 attachments = body.get("attachments")
                 first_attachment = ""
                 if isinstance(attachments, list) and attachments:
                     first_attachment = str(attachments[0] or "")
+
+                requested_bot_id = str(body.get("bot_id") or "").strip()
+                auto_bot_flag = body.get("auto_bot")
+                auto_bot_event: dict[str, Any] | None = None
+                active_bot: dict[str, Any] | None = None
+
+                if requested_bot_id:
+                    active_bot = bot_registry.get_bot(requested_bot_id, include_memories=False)
+                else:
+                    reg_state = bot_registry.list_bots()
+                    should_auto = (
+                        bool(auto_bot_flag)
+                        if auto_bot_flag is not None
+                        else bool(reg_state.get("auto_bot_enabled", True))
+                    )
+                    if should_auto and raw_prompt.strip():
+                        analysis = bot_registry.analyze_for_project_bot(
+                            raw_prompt,
+                            messages=body.get("history") if isinstance(body.get("history"), list) else None,
+                        )
+                        if analysis.get("matched_bot"):
+                            active_bot = analysis["matched_bot"]
+                            auto_bot_event = {
+                                "event": "routed",
+                                "bot": active_bot,
+                                "reasons": analysis.get("reasons") or [],
+                                "score": analysis.get("score", 0),
+                            }
+                        elif analysis.get("should_create") and analysis.get("proposed_bot"):
+                            proposal = dict(analysis["proposed_bot"])
+                            proposal["initial_memory"] = (
+                                f"Auto-created Project Bot ({'; '.join(analysis.get('reasons') or [])}). "
+                                f"Trigger: {raw_prompt.strip()[:140]}"
+                            )
+                            _, active_bot = bot_registry.upsert_bot(proposal)
+                            auto_bot_event = {
+                                "event": "auto_created",
+                                "bot": active_bot,
+                                "reasons": analysis.get("reasons") or [],
+                                "score": analysis.get("score", 0),
+                            }
+
+                effective_prompt = raw_prompt
+                effective_cwd = str(body.get("cwd")) if body.get("cwd") else None
+                bot_context_meta: dict[str, Any] = {}
+                on_complete_cb = None
+
+                if active_bot:
+                    effective_prompt, bot_cwd, bot_context_meta = bot_registry.build_prompt_with_bot_context(
+                        active_bot["id"], raw_prompt
+                    )
+                    if not effective_cwd and bot_cwd:
+                        effective_cwd = bot_cwd
+                    bot_id_captured = active_bot["id"]
+                    raw_prompt_captured = raw_prompt
+
+                    def _save_bot_mem(completed_job: Any, assistant_text: str) -> None:
+                        bot_registry.record_turn_memory(
+                            bot_id_captured,
+                            raw_prompt_captured,
+                            assistant_text,
+                            engine=completed_job.engine,
+                            model=completed_job.model,
+                        )
+
+                    on_complete_cb = _save_bot_mem
+
                 job = agent_runner.start_job(
-                    engine=str(body.get("engine") or "hermes"),
-                    prompt=str(body.get("prompt") or body.get("message") or ""),
-                    model=str(body.get("model") or ""),
+                    engine=str(body.get("engine") or (active_bot.get("default_engine") if active_bot else "") or "hermes"),
+                    prompt=effective_prompt,
+                    model=str(body.get("model") or (active_bot.get("default_model") if active_bot else "") or ""),
                     provider=str(body.get("provider") or ""),
                     effort=str(body.get("effort") or body.get("reasoning_effort") or ""),
                     session_id=str(body.get("session_id") or ""),
                     image_path=str(body.get("image_path") or first_attachment or ""),
-                    cwd=str(body.get("cwd")) if body.get("cwd") else None,
+                    cwd=effective_cwd,
+                    on_complete=on_complete_cb,
                 )
                 self._send_json(
                     {
@@ -1575,6 +1736,9 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                         "job_id": job.job_id,
                         "stream_url": f"/api/chat/stream/{job.job_id}",
                         "job": job.to_summary(),
+                        "bot": active_bot,
+                        "bot_context": bot_context_meta,
+                        "auto_bot_event": auto_bot_event,
                     },
                     HTTPStatus.ACCEPTED,
                 )
@@ -1677,6 +1841,14 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._proxy_vault("POST", "/api/continuity/resolve", parsed.query, body=raw)
             return
 
+        # Project Bots & Zoth Bolt (bolt.diy) POST endpoints
+        if path == "/api/bots" or path.startswith("/api/bots/"):
+            self._delegate_module("bot_registry", "POST", parsed)
+            return
+        if path == "/api/bolt" or path.startswith("/api/bolt/"):
+            self._delegate_module("bolt_bridge", "POST", parsed)
+            return
+
         # Optional delegated engines
         if path == "/api/social" or path.startswith("/api/social/"):
             self._delegate_module("social_engine", "POST", parsed)
@@ -1698,6 +1870,12 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "thread_not_found", "id": thread_id}, HTTPStatus.NOT_FOUND)
                 return
             self._send_json({"ok": True, "deleted": True, "id": thread_id})
+            return
+        if parsed.path.startswith("/api/bots/"):
+            self._delegate_module("bot_registry", "DELETE", parsed)
+            return
+        if parsed.path.startswith("/api/bolt/"):
+            self._delegate_module("bolt_bridge", "DELETE", parsed)
             return
         if parsed.path == "/api/social/schedule" or parsed.path.startswith("/api/social/schedule/"):
             self._delegate_module("social_scheduler", "DELETE", parsed)

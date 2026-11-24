@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zoth-bot-os-v1.4.0';
+const CACHE_NAME = 'zoth-bot-os-v1.5.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -27,8 +27,13 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never cache live API calls, SSE streams, or uploaded media
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/') || url.pathname.startsWith('/screenshots/')) {
+  // Never cache live API calls, SSE streams, uploaded media, or Bolt site previews
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/uploads/') ||
+    url.pathname.startsWith('/screenshots/') ||
+    url.pathname.startsWith('/bolt-preview/')
+  ) {
     return;
   }
 

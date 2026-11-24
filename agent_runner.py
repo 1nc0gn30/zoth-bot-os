@@ -55,6 +55,7 @@ class AgentJob:
     _cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
     _proc: subprocess.Popen[str] | None = field(default=None, repr=False)
     _cancel_requested: bool = field(default=False, repr=False)
+    _on_complete: Any = field(default=None, repr=False)
 
     def emit(self, event_type: str, data: dict[str, Any]) -> None:
         payload = {
@@ -68,6 +69,8 @@ class AgentJob:
             self._cond.notify_all()
 
     def mark_finished(self, status: str, return_code: int | None = None, error: str | None = None) -> None:
+        callback = None
+        collected_text = ""
         with self._cond:
             self.status = status
             self.return_code = return_code
@@ -87,7 +90,20 @@ class AgentJob:
                 "return_code": return_code,
                 "session_id": self.resolved_session_id or self.session_id,
             })
+            if self._on_complete is not None and status == "completed":
+                callback = self._on_complete
+                self._on_complete = None
+                collected_text = "".join(
+                    str(ev.get("text") or "")
+                    for ev in self.events
+                    if ev.get("type") == "chunk"
+                )
             self._cond.notify_all()
+        if callback is not None:
+            try:
+                callback(self, collected_text)
+            except Exception:
+                pass
 
     def to_summary(self) -> dict[str, Any]:
         return {
@@ -142,6 +158,7 @@ class AgentRunner:
         session_id: str = "",
         image_path: str = "",
         cwd: str | None = None,
+        on_complete: Any = None,
     ) -> AgentJob:
         eng = (engine or "hermes").strip().lower()
         if eng not in {"hermes", "agy", "cove"}:
@@ -159,6 +176,7 @@ class AgentRunner:
             session_id=(session_id or "").strip(),
             image_path=(image_path or "").strip(),
             prompt_preview=prompt.strip()[:140],
+            _on_complete=on_complete,
         )
 
         with self._lock:

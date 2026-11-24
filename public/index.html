@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.4.0</div>
+          <div class="brand-sub">DECK · v1.5.0</div>
         </div>
       </div>
 
@@ -40,20 +40,28 @@
           <span class="tab-index">01</span>
           <span class="tab-name">Chat</span>
         </button>
-        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="convos">
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="bots">
           <span class="tab-index">02</span>
+          <span class="tab-name">Project Bots</span>
+        </button>
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="bolt">
+          <span class="tab-index">03</span>
+          <span class="tab-name">Zoth Bolt</span>
+        </button>
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="convos">
+          <span class="tab-index">04</span>
           <span class="tab-name">Convos</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="social">
-          <span class="tab-index">03</span>
+          <span class="tab-index">05</span>
           <span class="tab-name">Social</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="cove">
-          <span class="tab-index">04</span>
+          <span class="tab-index">06</span>
           <span class="tab-name">Cove</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="system">
-          <span class="tab-index">05</span>
+          <span class="tab-index">07</span>
           <span class="tab-name">System</span>
         </button>
       </nav>
@@ -139,6 +147,18 @@
               </div>
             </div>
 
+            <!-- Project Bot Context & Auto-Bot Bar -->
+            <div class="bot-context-bar" id="bot-context-bar" aria-label="Active Project Bot">
+              <span class="meta-label threads-label">BOT</span>
+              <label class="sr-only" for="chat-bot-select">Project Bot</label>
+              <select class="select-control select-control--sm thread-select" id="chat-bot-select" aria-label="Select Project Bot">
+                <option value="">Global Deck (Auto-detect projects)</option>
+              </select>
+              <button class="pill-btn is-active" type="button" id="chat-autobot-toggle" aria-pressed="true" title="Automatically spawn or route to a Project Bot when a project is detected">Auto-Bot: ON</button>
+              <button class="ghost-btn ghost-btn--sm is-hidden" type="button" id="chat-bot-memory-chip" title="Inspect this bot's tagged memories">bot:project</button>
+            </div>
+            <div class="autobot-notice is-hidden" id="chat-autobot-notice" role="status"></div>
+
             <!-- Synced Threads Bar (Cross-Device /api/threads) -->
             <div class="threads-bar" id="threads-bar" aria-label="Synced chat threads">
               <span class="meta-label threads-label">THREADS</span>
@@ -191,7 +211,270 @@
           </div>
         </section>
 
-        <!-- 02 · CONVOS -->
+        <!-- 02 · PROJECT BOTS & TAGGED MEMORIES -->
+        <section class="view" id="view-bots" role="tabpanel" aria-label="Project Bots and Tagged Memories">
+          <div class="view-header">
+            <div>
+              <div class="eyebrow">02 · DEDICATED PROJECT BOTS</div>
+              <h1 class="view-title">Auto-Spawned Bots &amp; Tagged Memories</h1>
+            </div>
+            <div class="header-actions">
+              <button class="ghost-btn" type="button" id="bots-scan-btn">Scan ~/NullAITech</button>
+              <button class="btn-primary" type="button" id="bots-new-toggle-btn">+ New Bot</button>
+            </div>
+          </div>
+
+          <!-- Inline New Project Bot Creator -->
+          <section class="card is-hidden" id="bot-create-card" aria-label="Create Project Bot" style="margin-bottom:14px;">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow">NEW PROJECT BOT</span>
+                <h2 class="card-title">Create Dedicated Workspace Bot</h2>
+              </div>
+              <button class="ghost-btn ghost-btn--sm" type="button" id="bot-create-cancel">Close</button>
+            </div>
+            <form class="bolt-form-grid" id="bot-create-form">
+              <label class="field-label">
+                <span>Project / Bot Name *</span>
+                <input type="text" id="bot-new-name" class="text-input text-input--sm" placeholder="e.g. Coastal Curb" required>
+              </label>
+              <label class="field-label">
+                <span>Domain (optional)</span>
+                <input type="text" id="bot-new-domain" class="text-input text-input--sm" placeholder="coastalcurb.com">
+              </label>
+              <label class="field-label">
+                <span>Workspace Path (optional)</span>
+                <input type="text" id="bot-new-path" class="text-input text-input--sm" placeholder="/home/zoth/NullAITech/vb-bin-butler">
+              </label>
+              <label class="field-label">
+                <span>Default Engine</span>
+                <select id="bot-new-engine" class="select-control select-control--sm">
+                  <option value="hermes">Hermes</option>
+                  <option value="agy">AGY</option>
+                  <option value="cove">Cove</option>
+                </select>
+              </label>
+              <label class="field-label bolt-span-2">
+                <span>Tagline / Scope</span>
+                <input type="text" id="bot-new-tagline" class="text-input text-input--sm" placeholder="Short description of what this bot owns…">
+              </label>
+              <label class="field-label bolt-span-2">
+                <span>Initial Pinned Memory (optional)</span>
+                <input type="text" id="bot-new-memory" class="text-input text-input--sm" placeholder="e.g. Canonical phone (757) 295-8829; keep curb. wordmark intact">
+              </label>
+              <div class="bolt-span-2" style="display:flex;gap:8px;justify-content:flex-end;">
+                <button class="btn-primary" type="submit">Create Project Bot</button>
+              </div>
+            </form>
+          </section>
+
+          <!-- Workspace Scanner Results -->
+          <section class="card is-hidden" id="bots-scan-card" aria-label="Detected Workspace Projects" style="margin-bottom:14px;">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow">WORKSPACE SCANNER</span>
+                <h2 class="card-title">Promote Projects to Dedicated Bots</h2>
+              </div>
+              <button class="ghost-btn ghost-btn--sm" type="button" id="bots-scan-close">Hide</button>
+            </div>
+            <div class="scan-projects-grid" id="bots-scan-list"></div>
+          </section>
+
+          <div class="split-layout bots-split">
+            <div class="pane pane-list">
+              <div class="panel-head">
+                <span class="eyebrow">ACTIVE PROJECT BOTS</span>
+                <span class="count-pill" id="bots-count">0</span>
+              </div>
+              <div class="item-list" id="bots-list">
+                <div class="empty-inline">No Project Bots yet. Chat about a project with Auto-Bot ON, build a Bolt site, or click Scan ~/NullAITech.</div>
+              </div>
+            </div>
+
+            <div class="pane pane-detail" id="bot-detail-pane">
+              <div class="empty-state" id="bot-empty-state">
+                <p>Select a Project Bot to inspect its isolated <code>bot:&lt;slug&gt;</code> memories, pin invariants, or jump straight into chat scoped to that project.</p>
+              </div>
+
+              <div class="bot-workspace is-hidden" id="bot-workspace">
+                <div class="detail-topbar">
+                  <div class="detail-heading">
+                    <div class="eyebrow" id="bot-detail-tag">bot:project</div>
+                    <h2 class="detail-title" id="bot-detail-name">Project Bot</h2>
+                    <div class="bot-detail-meta" id="bot-detail-meta"></div>
+                  </div>
+                  <div class="header-actions">
+                    <button class="btn-primary" type="button" id="bot-chat-btn">Chat as Bot &rarr;</button>
+                    <button class="ghost-btn ghost-btn--sm" type="button" id="bot-delete-btn" title="Delete Project Bot">Delete</button>
+                  </div>
+                </div>
+
+                <form class="bot-memory-form" id="bot-memory-form">
+                  <div class="bot-memory-inputs">
+                    <input type="text" id="bot-memory-input" class="text-input text-input--sm" placeholder="Add a tagged memory for this project…" required>
+                    <select id="bot-memory-kind" class="select-control select-control--sm" aria-label="Memory type">
+                      <option value="fact">Fact</option>
+                      <option value="decision">Decision</option>
+                      <option value="deploy">Deploy</option>
+                      <option value="task">Task</option>
+                    </select>
+                    <label class="toggle-check">
+                      <input type="checkbox" id="bot-memory-pin" checked>
+                      <span>Pin</span>
+                    </label>
+                    <button class="btn-primary" type="submit">Tag Memory</button>
+                  </div>
+                </form>
+
+                <div class="search-field" style="margin-bottom:10px;">
+                  <label class="sr-only" for="bot-memory-search">Search bot memories</label>
+                  <input type="search" id="bot-memory-search" class="text-input text-input--sm" placeholder="Filter this bot's tagged memories…">
+                </div>
+
+                <div class="memory-list" id="bot-memory-list">
+                  <div class="empty-inline">No tagged memories yet.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 03 · ZOTH BOLT (REAL bolt.diy WRAPPER + ONE-SHOT LOCAL BUSINESS NETLIFY FACTORY) -->
+        <section class="view" id="view-bolt" role="tabpanel" aria-label="Zoth Bolt Local Business Netlify Factory">
+          <div class="view-header">
+            <div>
+              <div class="eyebrow">03 · ZOTH BOLT (REAL bolt.diy :5173)</div>
+              <h1 class="view-title">One-Shot Local Business Netlify Factory</h1>
+            </div>
+            <div class="header-actions">
+              <span class="status-pill" id="bolt-engine-pill">CHECKING</span>
+              <a class="ghost-btn" id="bolt-open-workbench-link" href="http://127.0.0.1:5173" target="_blank" rel="noopener noreferrer">Open bolt.diy &rarr;</a>
+              <button class="ghost-btn" type="button" id="bolt-refresh-btn">Refresh</button>
+            </div>
+          </div>
+
+          <div class="bolt-factory-grid">
+            <section class="card" aria-label="One-Shot Local Business Generator">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">NAME + COLORS + TAGLINE &rarr; LIVE NETLIFY SITE</span>
+                  <h2 class="card-title">Instant Client Site Builder</h2>
+                </div>
+                <span class="count-pill" id="bolt-netlify-pill">Netlify CLI</span>
+              </div>
+
+              <form class="bolt-form-grid" id="bolt-oneshot-form">
+                <label class="field-label">
+                  <span>Company Name *</span>
+                  <input type="text" id="bolt-company-name" class="text-input text-input--sm" placeholder="e.g. Harborline Auto Spa" required>
+                </label>
+                <label class="field-label">
+                  <span>Industry</span>
+                  <select id="bolt-category" class="select-control select-control--sm">
+                    <option value="home-services">Home &amp; Property Services</option>
+                    <option value="automotive">Auto Detailing, Repair &amp; Tint</option>
+                    <option value="trades">HVAC, Electrical, Plumbing &amp; Trades</option>
+                    <option value="salon-wellness">Salon, Barbershop &amp; Wellness</option>
+                    <option value="hospitality">Cafe, Dining &amp; Local Food</option>
+                    <option value="boutique">Retail, Studio &amp; Creative Agency</option>
+                    <option value="fitness">Gym, Training &amp; Coaching</option>
+                    <option value="general">General Local Business</option>
+                  </select>
+                </label>
+                <label class="field-label bolt-span-2">
+                  <span>Tagline *</span>
+                  <input type="text" id="bolt-tagline" class="text-input text-input--sm" placeholder="e.g. Mobile ceramic coatings &amp; showroom detailing across Virginia Beach." required>
+                </label>
+
+                <label class="field-label">
+                  <span>Primary Color</span>
+                  <div class="color-pair">
+                    <input type="color" id="bolt-primary-picker" value="#0E4B39" class="color-swatch-input">
+                    <input type="text" id="bolt-primary-hex" value="#0E4B39" class="text-input text-input--sm mono-input">
+                  </div>
+                </label>
+                <label class="field-label">
+                  <span>Accent Color</span>
+                  <div class="color-pair">
+                    <input type="color" id="bolt-accent-picker" value="#D6A24A" class="color-swatch-input">
+                    <input type="text" id="bolt-accent-hex" value="#D6A24A" class="text-input text-input--sm mono-input">
+                  </div>
+                </label>
+
+                <div class="bolt-span-2 palette-swatches" id="bolt-palette-swatches" aria-label="Curated color palettes">
+                  <button type="button" class="palette-chip" data-pal-primary="#0E4B39" data-pal-accent="#D6A24A" data-pal-style="editorial-light"><i style="background:#0E4B39"></i><i style="background:#D6A24A"></i>Coastal Pine</button>
+                  <button type="button" class="palette-chip" data-pal-primary="#14171F" data-pal-accent="#D4AF37" data-pal-style="obsidian-noir"><i style="background:#14171F"></i><i style="background:#D4AF37"></i>Obsidian Gold</button>
+                  <button type="button" class="palette-chip" data-pal-primary="#123A6F" data-pal-accent="#E85D3F" data-pal-style="coastal-sand"><i style="background:#123A6F"></i><i style="background:#E85D3F"></i>Atlantic Cobalt</button>
+                  <button type="button" class="palette-chip" data-pal-primary="#2D211B" data-pal-accent="#C8643C" data-pal-style="coastal-sand"><i style="background:#2D211B"></i><i style="background:#C8643C"></i>Espresso Clay</button>
+                  <button type="button" class="palette-chip" data-pal-primary="#182226" data-pal-accent="#10B981" data-pal-style="obsidian-noir"><i style="background:#182226"></i><i style="background:#10B981"></i>Slate Mint</button>
+                </div>
+
+                <label class="field-label">
+                  <span>Theme Archetype</span>
+                  <select id="bolt-hero-style" class="select-control select-control--sm">
+                    <option value="editorial-light">Editorial Light</option>
+                    <option value="coastal-sand">Coastal Sand</option>
+                    <option value="obsidian-noir">Obsidian Noir</option>
+                  </select>
+                </label>
+                <label class="field-label">
+                  <span>City, State</span>
+                  <input type="text" id="bolt-city" class="text-input text-input--sm" value="Virginia Beach, VA">
+                </label>
+                <label class="field-label">
+                  <span>ZIP Code</span>
+                  <input type="text" id="bolt-zip" class="text-input text-input--sm mono-input" value="23451">
+                </label>
+                <label class="field-label">
+                  <span>Business Phone (NAP &amp; SMS)</span>
+                  <input type="tel" id="bolt-phone" class="text-input text-input--sm mono-input" placeholder="(757) 295-8829">
+                </label>
+                <label class="field-label">
+                  <span>Contact Email (optional)</span>
+                  <input type="email" id="bolt-email" class="text-input text-input--sm" placeholder="hello@company.com">
+                </label>
+                <label class="field-label">
+                  <span>Custom Netlify Slug (optional)</span>
+                  <input type="text" id="bolt-site-name" class="text-input text-input--sm mono-input" placeholder="auto-generated from name">
+                </label>
+
+                <label class="field-label bolt-span-2">
+                  <span>Custom Services (optional — one per line: Name | Price | Summary)</span>
+                  <textarea id="bolt-services" class="text-input" rows="2" placeholder="Full Detail | 195 | Foam wash, clay bar &amp; SiO2 sealant"></textarea>
+                </label>
+
+                <div class="bolt-span-2 bolt-form-checks">
+                  <label class="toggle-check">
+                    <input type="checkbox" id="bolt-auto-bot" checked>
+                    <span>Auto-create dedicated Project Bot with tagged memory</span>
+                  </label>
+                </div>
+
+                <div class="bolt-span-2 bolt-form-actions">
+                  <button class="ghost-btn" type="submit" id="bolt-generate-btn">⚡ Generate &amp; Preview</button>
+                  <button class="btn-primary" type="button" id="bolt-deploy-btn">🚀 One-Shot Build + Deploy Netlify</button>
+                </div>
+              </form>
+
+              <div class="inline-result is-hidden" id="bolt-result-box" role="status"></div>
+            </section>
+
+            <section class="card" aria-label="Generated Zoth Bolt Local Business Sites">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">~/NullAITech/bolt-sites</span>
+                  <h2 class="card-title">Generated Client Sites</h2>
+                </div>
+                <span class="count-pill" id="bolt-sites-count">0</span>
+              </div>
+              <div class="item-list" id="bolt-sites-list">
+                <div class="empty-inline">No one-shot local business sites generated yet.</div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- 04 · CONVOS -->
         <section class="view" id="view-convos" role="tabpanel" aria-label="Chronicle Vault Conversations">
           <div class="view-header">
             <div>
@@ -553,7 +836,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.4.0.apk" download="zoth-bot-os-v1.4.0.apk">Download Android APK v1.4.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.5.0.apk" download="zoth-bot-os-v1.5.0.apk">Download Android APK v1.5.0</a>
                   </div>
                 </div>
               </div>
@@ -607,9 +890,11 @@
               </div>
               <div class="macros-grid" id="macros-grid">
                 <button class="ghost-btn macro-btn" type="button" data-macro-id="fleet-health">⚡ Fleet Health</button>
-                <button class="ghost-btn macro-btn" type="button" data-macro-id="cove-summary">◈ Cove Summary</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="bolt-status">◈ Zoth Bolt</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="bots-summary">◎ Project Bots</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="cove-summary">✦ Cove Summary</button>
                 <button class="ghost-btn macro-btn" type="button" data-macro-id="social-queue">⏱ Social Queue</button>
-                <button class="ghost-btn macro-btn" type="button" data-macro-id="comfy-status">✦ Comfy Status</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="comfy-status">◐ Comfy Status</button>
               </div>
               <div class="macro-output is-hidden" id="macro-output" role="status" aria-live="polite"></div>
             </section>
@@ -666,30 +951,43 @@
       </main>
     </div>
 
-    <!-- Mobile Fixed Bottom Thumb-Zone 5-Tab Bar -->
-    <nav class="bottom-nav" role="tablist" aria-label="Mobile navigation">
+    <!-- Mobile Fixed Bottom Thumb-Zone 7-Tab Bar -->
+    <nav class="bottom-nav bottom-nav--7" role="tablist" aria-label="Mobile navigation">
       <button class="bottom-tab is-active" type="button" role="tab" aria-selected="true" data-tab="chat">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
         </svg>
         <span>Chat</span>
       </button>
+      <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="bots">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="8" width="16" height="12" rx="3"/>
+          <path d="M12 2v6M9 14h.01M15 14h.01"/>
+        </svg>
+        <span>Bots</span>
+      </button>
+      <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="bolt">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+        </svg>
+        <span>Bolt</span>
+      </button>
       <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="convos">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
           <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
         </svg>
         <span>Convos</span>
       </button>
       <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="social">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9"/>
           <polygon points="10 8 16 12 10 16 10 8"/>
         </svg>
         <span>Social</span>
       </button>
       <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="cove">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="10"/>
           <line x1="2" y1="12" x2="22" y2="12"/>
           <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
@@ -697,7 +995,7 @@
         <span>Cove</span>
       </button>
       <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="system">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="3" width="20" height="14" rx="2"/>
           <line x1="8" y1="21" x2="16" y2="21"/>
           <line x1="12" y1="17" x2="12" y2="21"/>

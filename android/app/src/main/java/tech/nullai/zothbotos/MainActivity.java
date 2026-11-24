@@ -14,6 +14,7 @@ import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
@@ -67,7 +68,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_AUTH_TOKEN = "auth_token";
     private static final String DEFAULT_SERVER_URL = "https://zothos.tailb0828c.ts.net:8190";
-    private static final String APP_VERSION_NAME = "1.4.0";
+    private static final String APP_VERSION_NAME = "1.5.0";
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
 
@@ -80,7 +81,10 @@ public class MainActivity extends AppCompatActivity {
 
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private ConnectivityManager.NetworkCallback vpnCallback;
     private boolean isNetworkCallbackRegistered = false;
+    private boolean isVpnCallbackRegistered = false;
+    private boolean pageLoadedSuccessfully = false;
 
     private ValueCallback<Uri[]> pendingFilePathCallback;
     private Uri pendingCameraUri;
@@ -267,6 +271,25 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         };
+
+        // Dedicated Tailscale / VPN callback: if VPN comes up after launch while WebView is stuck on a pre-VPN timeout,
+        // immediately cancel the stale pre-VPN load and reconnect over MagicDNS.
+        vpnCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(@NonNull Network network) {
+                runOnUiThread(() -> {
+                    if (webView == null) {
+                        return;
+                    }
+                    if (!pageLoadedSuccessfully || hasLoadError
+                            || (offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE)) {
+                        webView.stopLoading();
+                        webView.removeCallbacks(autoReconnectRunnable);
+                        webView.postDelayed(autoReconnectRunnable, 350);
+                    }
+                });
+            }
+        };
     }
 
     private void scheduleAutoReconnect() {
@@ -282,27 +305,52 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void registerNetworkCallback() {
-        if (connectivityManager == null || networkCallback == null || isNetworkCallbackRegistered) {
+        if (connectivityManager == null) {
             return;
         }
-        try {
-            connectivityManager.registerDefaultNetworkCallback(networkCallback);
-            isNetworkCallbackRegistered = true;
-        } catch (Exception ignored) {
-            isNetworkCallbackRegistered = false;
+        if (networkCallback != null && !isNetworkCallbackRegistered) {
+            try {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback);
+                isNetworkCallbackRegistered = true;
+            } catch (Exception ignored) {
+                isNetworkCallbackRegistered = false;
+            }
+        }
+        if (vpnCallback != null && !isVpnCallbackRegistered) {
+            try {
+                NetworkRequest vpnReq = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        .build();
+                connectivityManager.registerNetworkCallback(vpnReq, vpnCallback);
+                isVpnCallbackRegistered = true;
+            } catch (Exception ignored) {
+                isVpnCallbackRegistered = false;
+            }
         }
     }
 
     private void unregisterNetworkCallback() {
-        if (connectivityManager == null || networkCallback == null || !isNetworkCallbackRegistered) {
+        if (connectivityManager == null) {
             return;
         }
-        try {
-            connectivityManager.unregisterNetworkCallback(networkCallback);
-        } catch (Exception ignored) {
-            // Ignore if already unregistered
-        } finally {
-            isNetworkCallbackRegistered = false;
+        if (networkCallback != null && isNetworkCallbackRegistered) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {
+                // Ignore if already unregistered
+            } finally {
+                isNetworkCallbackRegistered = false;
+            }
+        }
+        if (vpnCallback != null && isVpnCallbackRegistered) {
+            try {
+                connectivityManager.unregisterNetworkCallback(vpnCallback);
+            } catch (Exception ignored) {
+                // Ignore if already unregistered
+            } finally {
+                isVpnCallbackRegistered = false;
+            }
         }
     }
 
@@ -369,6 +417,7 @@ public class MainActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 progressBar.setVisibility(View.GONE);
                 if (!hasLoadError && (url == null || !url.startsWith("chrome-error://"))) {
+                    pageLoadedSuccessfully = true;
                     offlineOverlay.setVisibility(View.GONE);
                 }
             }

@@ -2398,3 +2398,292 @@ textarea.text-input {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   v1.5.0 Additions: Android Shell Clearance, 7-Tab Mobile Bar,
+   Project Bots & Tagged Memories, and Zoth Bolt Local Business Factory
+   ========================================================================== */
+
+body.is-android-shell .mobile-header {
+  padding-right: 96px;
+}
+
+.bottom-nav--7 {
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  gap: 0;
+  padding-inline: 2px;
+}
+
+.bottom-nav--7 .bottom-tab {
+  min-width: 0;
+  padding: 6px 2px;
+  font-size: 10px;
+  gap: 3px;
+}
+
+.bot-context-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.autobot-notice {
+  padding: 8px 14px;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  background: var(--accent-dim);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bots-split {
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.28fr);
+}
+
+.bot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-surface);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.bot-card:hover,
+.bot-card.is-selected {
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+
+.bot-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bot-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.bot-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.bot-tag-code {
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-dim);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.bot-detail-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+  word-break: break-word;
+}
+
+.bot-memory-form {
+  margin: 12px 0;
+}
+
+.bot-memory-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.bot-memory-inputs .text-input {
+  flex: 1 1 220px;
+}
+
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.memory-card {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memory-card.is-pinned {
+  border-color: var(--border-strong);
+  background: var(--accent-dim);
+}
+
+.memory-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.memory-card-body {
+  font-size: 13px;
+  color: var(--text-primary);
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+.scan-projects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.scan-project-tile {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Zoth Bolt Local Business Factory */
+.bolt-factory-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.bolt-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bolt-span-2 {
+  grid-column: 1 / -1;
+}
+
+.color-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.color-swatch-input {
+  width: 40px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  padding: 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mono-input {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.palette-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.palette-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-input);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.palette-chip:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.palette-chip i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.bolt-form-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.bolt-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.bolt-site-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bolt-site-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 960px) {
+  .bolt-factory-grid,
+  .bots-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .bolt-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .bolt-form-actions button {
+    flex: 1 1 100%;
+  }
+}
