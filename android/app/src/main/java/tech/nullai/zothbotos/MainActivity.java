@@ -1,5 +1,6 @@
 package tech.nullai.zothbotos;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
@@ -7,6 +8,7 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
@@ -20,6 +22,7 @@ import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -42,6 +45,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
@@ -66,7 +70,29 @@ public class MainActivity extends AppCompatActivity {
     private SharedPreferences prefs;
 
     private ValueCallback<Uri[]> pendingFilePathCallback;
+    private PermissionRequest pendingPermissionRequest;
     private boolean hasLoadError = false;
+
+    private final ActivityResultLauncher<String> audioPermissionLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.RequestPermission(),
+                    isGranted -> {
+                        if (pendingPermissionRequest == null) {
+                            return;
+                        }
+                        PermissionRequest req = pendingPermissionRequest;
+                        pendingPermissionRequest = null;
+                        if (isGranted) {
+                            req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                        } else {
+                            req.deny();
+                            Toast.makeText(
+                                    this,
+                                    "Microphone permission is required for voice input",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                        }
+                    });
 
     private final ActivityResultLauncher<Intent> fileUploadLauncher =
             registerForActivityResult(
@@ -177,7 +203,7 @@ public class MainActivity extends AppCompatActivity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " ZothBotOS-Android/1.0.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " ZothBotOS-Android/1.1.0");
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
@@ -299,6 +325,54 @@ public class MainActivity extends AppCompatActivity {
                     Toast.makeText(MainActivity.this, "No file picker available", Toast.LENGTH_SHORT).show();
                     return false;
                 }
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                if (request == null) {
+                    return;
+                }
+                runOnUiThread(() -> {
+                    boolean wantsAudio = false;
+                    String[] resources = request.getResources();
+                    if (resources != null) {
+                        for (String res : resources) {
+                            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                                wantsAudio = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!wantsAudio) {
+                        request.deny();
+                        return;
+                    }
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    } else {
+                        if (pendingPermissionRequest != null) {
+                            pendingPermissionRequest.deny();
+                        }
+                        pendingPermissionRequest = request;
+                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
+                    }
+                });
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    if (pendingPermissionRequest != null && pendingPermissionRequest == request) {
+                        pendingPermissionRequest = null;
+                    }
+                });
+            }
+        });
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (!TextUtils.isEmpty(url)) {
+                openExternalUri(Uri.parse(url));
             }
         });
     }
@@ -484,6 +558,10 @@ public class MainActivity extends AppCompatActivity {
         if (pendingFilePathCallback != null) {
             pendingFilePathCallback.onReceiveValue(null);
             pendingFilePathCallback = null;
+        }
+        if (pendingPermissionRequest != null) {
+            pendingPermissionRequest.deny();
+            pendingPermissionRequest = null;
         }
         if (webView != null) {
             webView.destroy();

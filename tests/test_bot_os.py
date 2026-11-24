@@ -258,8 +258,79 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
+    assert data["version"] == "1.1.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
     assert data["modules"]["cove_bridge"] is True
     assert "zoth_comfy" in data
+
+
+def test_head_health_and_manifest(live_server: str) -> None:
+    # HEAD /health -> 200 OK with Content-Length and empty body
+    req_health = urllib.request.Request(f"{live_server}/health", method="HEAD")
+    with urllib.request.urlopen(req_health, timeout=5.0) as resp:
+        assert resp.status == 200
+        assert "application/json" in resp.headers.get("Content-Type", "")
+        assert int(resp.headers.get("Content-Length", "0")) > 0
+        assert resp.read() == b""
+
+    # HEAD /manifest.json -> 200 OK with exact file Content-Length and empty body
+    manifest_file = REPO_ROOT / "public" / "manifest.json"
+    assert manifest_file.is_file()
+    req_manifest = urllib.request.Request(f"{live_server}/manifest.json", method="HEAD")
+    with urllib.request.urlopen(req_manifest, timeout=5.0) as resp:
+        assert resp.status == 200
+        assert int(resp.headers.get("Content-Length", "0")) == manifest_file.stat().st_size
+        assert resp.read() == b""
+
+
+def test_comfy_status_and_dry_run_render(live_server: str) -> None:
+    st_code, st_data = _http_json(live_server, "/api/comfy/status")
+    assert st_code == 200
+    assert st_data["ok"] is True
+    assert st_data["available"] is True
+    assert isinstance(st_data.get("presets"), dict)
+    assert "hero-specimen" in st_data["presets"]
+    assert isinstance(st_data.get("preset_names"), list)
+
+    r_code, r_data = _http_json(
+        live_server,
+        "/api/comfy/render",
+        method="POST",
+        body={
+            "workflow": "hero-specimen",
+            "prompt": "Obsidian glass monolith with warm gold rim lighting",
+            "seed": 42,
+            "width": 1024,
+            "height": 1024,
+            "dry_run": True,
+        },
+    )
+    assert r_code == 200
+    assert r_data["ok"] is True
+    assert r_data["dry_run"] is True
+    assert r_data["workflow"] == "hero-specimen"
+    assert isinstance(r_data.get("result"), dict)
+    assert r_data["result"].get("dry_run") is True
+    assert isinstance(r_data["result"].get("prompt_graph"), dict)
+
+
+def test_social_runs_endpoint(live_server: str) -> None:
+    status, data = _http_json(live_server, "/api/social/runs")
+    assert status == 200
+    assert data["ok"] is True
+    assert isinstance(data.get("runs"), list)
+
+
+def test_social_x_direct_defaults_to_dry_run(live_server: str) -> None:
+    # Using an invalid handle guarantees no live tweet can ever be sent while verifying proxy + dry_run default
+    status, data = _http_json(
+        live_server,
+        "/api/social/x-direct",
+        method="POST",
+        body={"handle": "invalid handle!", "text": "Pytest dry-run safety check"},
+    )
+    assert status in (400, 502)
+    assert isinstance(data, dict)
+    assert data.get("dry_run") is True

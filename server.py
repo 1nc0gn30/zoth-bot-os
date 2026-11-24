@@ -27,6 +27,7 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -36,6 +37,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+VERSION = "1.1.0"
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -51,6 +54,13 @@ UPLOADS_DIR = DATA_DIR / "uploads"
 SCREENSHOTS_DIR = DATA_DIR / "screenshots"
 
 VAULT_BASE_URL = os.environ.get("ZOTH_VAULT_URL", "http://127.0.0.1:8161").rstrip("/")
+X_CONNECTOR_URL = os.environ.get("ZOTH_X_CONNECTOR_URL", "http://127.0.0.1:8152").rstrip("/")
+COMFY_FOUNDRY_SCRIPT = Path(
+    os.environ.get(
+        "ZOTH_COMFY_FOUNDRY_SCRIPT",
+        str(Path.home() / "NullAITech" / "zoth-comfy-foundry" / "comfy_foundry.py"),
+    )
+)
 TAILSCALE_URL = os.environ.get("ZOTH_BOT_TAILSCALE_URL", "https://zothos.tailb0828c.ts.net:8190")
 TOKEN_FILE = Path.home() / ".config" / "zoth" / "bot-os-token"
 
@@ -150,6 +160,7 @@ def _build_system_status() -> dict[str, Any]:
     return {
         "ok": True,
         "service": "zoth-bot-os",
+        "version": VERSION,
         "tailscale_url": TAILSCALE_URL,
         "auth_enabled": bool(_get_configured_token()),
         "services": services,
@@ -222,7 +233,7 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
     def _send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
@@ -233,7 +244,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _read_body_bytes(self) -> bytes:
         raw_len = self.headers.get("Content-Length")
@@ -289,13 +301,25 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 return
 
         ctype, _ = mimetypes.guess_type(str(target))
+        if target.suffix.lower() == ".apk":
+            ctype = "application/vnd.android.package-archive"
         if not ctype:
             ctype = "application/octet-stream"
+        if self.command == "HEAD":
+            size = target.stat().st_size
+            self.send_response(HTTPStatus.OK)
+            self._send_cors_headers()
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            return
         data = target.read_bytes()
         self.send_response(HTTPStatus.OK)
         self._send_cors_headers()
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Accept-Ranges", "bytes")
         self.end_headers()
         self.wfile.write(data)
 
@@ -321,7 +345,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(resp_body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                self.wfile.write(resp_body)
+                if self.command != "HEAD":
+                    self.wfile.write(resp_body)
         except urllib.error.HTTPError as exc:
             err_body = exc.read()
             self.send_response(exc.code)
@@ -329,7 +354,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", exc.headers.get("Content-Type", "application/json"))
             self.send_header("Content-Length", str(len(err_body)))
             self.end_headers()
-            self.wfile.write(err_body)
+            if self.command != "HEAD":
+                self.wfile.write(err_body)
         except Exception as exc:
             self._send_json(
                 {"ok": False, "error": "vault_unreachable", "vault_url": VAULT_BASE_URL, "detail": str(exc)},
@@ -406,6 +432,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
+        if self.command == "HEAD":
+            return
 
         try:
             for chunk in agent_runner.iter_sse(job_id):
@@ -414,6 +442,324 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
+    # ---- Comfy Cloud Foundry Bridge ----
+
+    def _run_comfy_cli(self, cli_args: list[str], timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
+        if not COMFY_FOUNDRY_SCRIPT.is_file():
+            raise FileNotFoundError(f"Comfy Foundry script not found: {COMFY_FOUNDRY_SCRIPT}")
+        cmd = [sys.executable, str(COMFY_FOUNDRY_SCRIPT), *cli_args]
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+
+    @staticmethod
+    def _extract_json_from_stdout(text: str) -> Any:
+        raw = (text or "").strip()
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            idx = raw.find("{")
+            if idx != -1:
+                return json.loads(raw[idx:])
+            idx_arr = raw.find("[")
+            if idx_arr != -1:
+                return json.loads(raw[idx_arr:])
+            raise
+
+    def _handle_comfy_status(self) -> None:
+        if not COMFY_FOUNDRY_SCRIPT.is_file():
+            self._send_json(
+                {
+                    "ok": False,
+                    "available": False,
+                    "error": "comfy_foundry_not_found",
+                    "script": str(COMFY_FOUNDRY_SCRIPT),
+                },
+                HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+            return
+        try:
+            st_proc = self._run_comfy_cli(["status", "--json"], timeout=10.0)
+            pr_proc = self._run_comfy_cli(["presets", "--json"], timeout=10.0)
+            if st_proc.returncode != 0:
+                self._send_json(
+                    {
+                        "ok": False,
+                        "available": True,
+                        "error": "comfy_status_failed",
+                        "stderr": st_proc.stderr.strip(),
+                    },
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+                return
+            status_data = self._extract_json_from_stdout(st_proc.stdout) or {}
+            presets_data = self._extract_json_from_stdout(pr_proc.stdout) if pr_proc.returncode == 0 else {}
+            self._send_json(
+                {
+                    "ok": True,
+                    "available": True,
+                    "script": str(COMFY_FOUNDRY_SCRIPT),
+                    "configured": bool(status_data.get("configured", False)),
+                    "key_source": status_data.get("key_source", "none"),
+                    "base_url": status_data.get("base_url", "https://cloud.comfy.org"),
+                    "api_keys_url": status_data.get("api_keys_url", "https://platform.comfy.org/profile/api-keys"),
+                    "presets": presets_data,
+                    "preset_names": status_data.get("presets", list(presets_data.keys()) if isinstance(presets_data, dict) else []),
+                    "timestamp": time.time(),
+                }
+            )
+        except Exception as exc:
+            self._send_json(
+                {"ok": False, "error": "comfy_status_error", "detail": str(exc)},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
+
+    def _handle_comfy_render(self) -> None:
+        if not COMFY_FOUNDRY_SCRIPT.is_file():
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": "comfy_foundry_not_found",
+                    "script": str(COMFY_FOUNDRY_SCRIPT),
+                },
+                HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+            return
+        try:
+            body = self._read_json_body()
+        except Exception as exc:
+            self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        workflow = str(body.get("workflow") or body.get("preset") or "hero-specimen").strip()
+        prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            self._send_json(
+                {"ok": False, "error": "missing_prompt", "message": "Field 'prompt' is required"},
+                HTTPStatus.BAD_REQUEST,
+            )
+            return
+
+        dry_run = bool(body.get("dry_run", False))
+        out_path = str(body.get("out") or "").strip()
+        if not out_path:
+            UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+            out_path = str(UPLOADS_DIR / f"comfy_{int(time.time() * 1000)}.png")
+
+        cli_args = ["render", workflow, "--prompt", prompt, "--out", out_path]
+        if body.get("negative") is not None:
+            cli_args.extend(["--negative", str(body["negative"])])
+        if body.get("seed") is not None:
+            cli_args.extend(["--seed", str(int(body["seed"]))])
+        if body.get("width") is not None:
+            cli_args.extend(["--width", str(int(body["width"]))])
+        if body.get("height") is not None:
+            cli_args.extend(["--height", str(int(body["height"]))])
+        if body.get("image_url"):
+            cli_args.extend(["--image-url", str(body["image_url"])])
+        if dry_run:
+            cli_args.append("--dry-run")
+
+        timeout = 20.0 if dry_run else float(body.get("max_wait", 300.0)) + 15.0
+        t0 = time.monotonic()
+        try:
+            proc = self._run_comfy_cli(cli_args, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self._send_json(
+                {"ok": False, "error": "comfy_render_timeout", "workflow": workflow},
+                HTTPStatus.GATEWAY_TIMEOUT,
+            )
+            return
+        except Exception as exc:
+            self._send_json(
+                {"ok": False, "error": "comfy_render_error", "detail": str(exc)},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
+            return
+
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "").strip()
+            status_code = HTTPStatus.PRECONDITION_FAILED if proc.returncode == 2 else HTTPStatus.BAD_REQUEST
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": "comfy_api_key_missing" if proc.returncode == 2 else "comfy_render_failed",
+                    "returncode": proc.returncode,
+                    "message": err_msg,
+                    "workflow": workflow,
+                    "duration_ms": duration_ms,
+                },
+                status_code,
+            )
+            return
+
+        try:
+            parsed_out = self._extract_json_from_stdout(proc.stdout)
+        except Exception:
+            parsed_out = {"raw_stdout": proc.stdout.strip()}
+
+        urls: list[str] = []
+        if isinstance(parsed_out, dict) and isinstance(parsed_out.get("saved"), list):
+            uploads_resolved = UPLOADS_DIR.resolve()
+            for p_str in parsed_out["saved"]:
+                try:
+                    p_res = Path(p_str).resolve()
+                    if str(p_res).startswith(str(uploads_resolved)):
+                        urls.append(f"/uploads/{p_res.name}")
+                except Exception:
+                    pass
+
+        self._send_json(
+            {
+                "ok": True,
+                "dry_run": dry_run,
+                "workflow": workflow,
+                "duration_ms": duration_ms,
+                "result": parsed_out,
+                "urls": urls,
+                "timestamp": time.time(),
+            }
+        )
+
+    # ---- Vault Sync & Direct X Proxy ----
+
+    def _handle_sync_vault(self) -> None:
+        try:
+            body = self._read_json_body()
+        except Exception as exc:
+            self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        vault_bin = shutil.which("zoth-memory-vault") or (
+            "/home/zoth/.local/bin/zoth-memory-vault" if Path("/home/zoth/.local/bin/zoth-memory-vault").exists() else ""
+        )
+        if not vault_bin:
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": "vault_cli_not_found",
+                    "message": "zoth-memory-vault CLI not found in PATH",
+                },
+                HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+            return
+
+        cmd = [vault_bin, "sync-recent"]
+        if body.get("hours") is not None:
+            try:
+                hours_val = float(body["hours"])
+                if hours_val > 0:
+                    cmd.extend(["--hours", str(hours_val)])
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "invalid_hours"}, HTTPStatus.BAD_REQUEST)
+                return
+
+        timeout = float(body.get("timeout", 45.0))
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        except subprocess.TimeoutExpired as exc:
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": "sync_timeout",
+                    "command": " ".join(cmd),
+                    "timeout_sec": timeout,
+                    "stdout": (exc.stdout or "").strip() if isinstance(exc.stdout, str) else "",
+                    "stderr": (exc.stderr or "").strip() if isinstance(exc.stderr, str) else "",
+                },
+                HTTPStatus.GATEWAY_TIMEOUT,
+            )
+            return
+        except Exception as exc:
+            self._send_json(
+                {"ok": False, "error": "sync_failed", "detail": str(exc)},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
+            return
+
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        stdout_clean = (proc.stdout or "").strip()
+        stderr_clean = (proc.stderr or "").strip()
+        summary_lines = [ln for ln in stdout_clean.splitlines() if ln.strip()]
+        summary = summary_lines[-1] if summary_lines else ("Vault sync completed" if proc.returncode == 0 else "Vault sync failed")
+        self._send_json(
+            {
+                "ok": proc.returncode == 0,
+                "command": " ".join(cmd),
+                "returncode": proc.returncode,
+                "duration_ms": duration_ms,
+                "summary": summary,
+                "stdout": stdout_clean,
+                "stderr": stderr_clean,
+                "timestamp": time.time(),
+            },
+            HTTPStatus.OK if proc.returncode == 0 else HTTPStatus.INTERNAL_SERVER_ERROR,
+        )
+
+    def _handle_social_x_direct(self) -> None:
+        try:
+            body = self._read_json_body()
+        except Exception as exc:
+            self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        # Default to dry_run=True so accidental live posts never happen unless explicitly toggled off
+        if "dry_run" in body:
+            dry_run = bool(body["dry_run"])
+        elif "dryRun" in body:
+            dry_run = bool(body["dryRun"])
+        else:
+            dry_run = True
+
+        forward_payload = dict(body)
+        forward_payload["dryRun"] = dry_run
+        forward_payload["dry_run"] = dry_run
+        raw_payload = json.dumps(forward_payload, ensure_ascii=False).encode("utf-8")
+
+        url = f"{X_CONNECTOR_URL}/api/post-now"
+        req = urllib.request.Request(
+            url,
+            data=raw_payload,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": f"zoth-bot-os/{VERSION}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15.0) as resp:
+                resp_raw = resp.read().decode("utf-8", errors="replace")
+                try:
+                    data = json.loads(resp_raw)
+                except Exception:
+                    data = {"ok": True, "raw": resp_raw}
+                if isinstance(data, dict):
+                    data.setdefault("dry_run", dry_run)
+                self._send_json(data, resp.status)
+        except urllib.error.HTTPError as exc:
+            err_raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_data = json.loads(err_raw)
+            except Exception:
+                err_data = {"ok": False, "error": "x_connector_error", "detail": err_raw}
+            if isinstance(err_data, dict):
+                err_data.setdefault("dry_run", dry_run)
+            self._send_json(err_data, exc.code)
+        except Exception as exc:
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": "x_connector_unreachable",
+                    "connector_url": url,
+                    "dry_run": dry_run,
+                    "detail": str(exc),
+                },
+                HTTPStatus.BAD_GATEWAY,
+            )
+
     # ---- HTTP Verbs ----
 
     def do_OPTIONS(self) -> None:
@@ -421,6 +767,9 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         self._send_cors_headers()
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -434,6 +783,7 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "status": "ok",
                 "service": "zoth-bot-os",
+                "version": VERSION,
                 "port": self.server.server_address[1],
                 "tailscale_url": TAILSCALE_URL,
                 "active_jobs": sum(1 for j in agent_runner.list_jobs() if j["status"] in {"queued", "running"}),
@@ -456,6 +806,10 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
         if path == "/api/system/status":
             self._send_json(_build_system_status())
+            return
+
+        if path == "/api/comfy/status":
+            self._handle_comfy_status()
             return
 
         # Chronicle Vault proxy
@@ -592,6 +946,19 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 )
             except Exception as exc:
                 self._send_json({"ok": False, "error": "upload_failed", "message": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        # System & Comfy Foundry POST endpoints
+        if path == "/api/system/sync-vault":
+            self._handle_sync_vault()
+            return
+        if path == "/api/comfy/render":
+            self._handle_comfy_render()
+            return
+
+        # Direct X Connector proxy (must precede generic /api/social/* delegate)
+        if path == "/api/social/x-direct":
+            self._handle_social_x_direct()
             return
 
         # Chronicle Vault proxy POST

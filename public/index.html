@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">COMMAND DECK</div>
+          <div class="brand-sub">DECK · v1.1.0</div>
         </div>
       </div>
 
@@ -134,7 +134,7 @@
                   <button class="badge-close" type="button" id="clear-session-btn" aria-label="Start new session" title="Start new session">×</button>
                 </div>
 
-                <button class="ghost-btn ghost-btn--sm" type="button" id="new-chat-btn" title="Clear chat transcript">New Thread</button>
+                <button class="ghost-btn ghost-btn--sm" type="button" id="new-chat-btn" title="Clear saved chat history">Clear Chat</button>
               </div>
             </div>
 
@@ -142,11 +142,13 @@
               <div class="chat-empty" id="chat-empty">
                 <div class="eyebrow">01 · MULTI-ENGINE COMMAND</div>
                 <h1>Hermes, AGY &amp; Cove in one deck.</h1>
-                <p>Select an engine and model above, attach phone photos or clips, or resume any Chronicle Vault session from Convos.</p>
+                <p>Select an engine and model above, dictate by voice, attach phone media, or resume any Chronicle Vault session.</p>
                 <div class="quick-prompts">
-                  <button class="quick-chip" type="button" data-prompt="Summarize my open tasks and daemon fleet health.">Fleet &amp; tasks brief</button>
-                  <button class="quick-chip" type="button" data-prompt="What recent repos or deployments need attention?">Recent repo status</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a concise launch post for X and Instagram.">Draft social post</button>
+                  <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
+                  <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
+                  <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.1.0.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
             </div>
@@ -158,6 +160,14 @@
                 <button class="icon-btn composer-attach" type="button" id="chat-attach-btn" aria-label="Attach photo, video, or file" title="Attach media">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                  </svg>
+                </button>
+                <button class="icon-btn composer-voice" type="button" id="chat-voice-btn" aria-label="Voice input" aria-pressed="false" title="Dictate prompt with voice">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                    <line x1="12" y1="19" x2="12" y2="23"/>
+                    <line x1="8" y1="23" x2="16" y2="23"/>
                   </svg>
                 </button>
                 <label class="sr-only" for="chat-input">Message</label>
@@ -265,6 +275,37 @@
             <div class="empty-inline">Loading social profiles…</div>
           </div>
 
+          <!-- Direct X API Card -->
+          <section class="card x-direct-card" aria-label="Direct X API Publisher">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow">DIRECT X API · ZOTH-X-CONNECTOR</span>
+                <h2 class="card-title">Direct X Post &amp; Dry-Run Preview</h2>
+              </div>
+              <span class="status-pill is-warn" id="x-connector-pill">CHECKING</span>
+            </div>
+            <form class="x-direct-form" id="x-direct-form">
+              <div class="x-direct-row">
+                <label class="field-label x-direct-grow">
+                  <span>Post Copy <span class="char-counter" id="x-direct-chars">0 / 280</span></span>
+                  <textarea id="x-direct-text" class="text-input" rows="2" placeholder="Compose a post for X API dispatch…"></textarea>
+                </label>
+                <div class="x-direct-side">
+                  <label class="field-label">
+                    <span>Account Handle (optional)</span>
+                    <input type="text" id="x-direct-account" class="text-input text-input--sm" placeholder="@1nc0gn30">
+                  </label>
+                  <label class="toggle-check">
+                    <input type="checkbox" id="x-direct-dry-run" checked>
+                    <span>Dry-Run Preview</span>
+                  </label>
+                  <button class="btn-primary" type="submit" id="x-direct-submit-btn">Preview Dry-Run</button>
+                </div>
+              </div>
+              <div class="inline-result is-hidden" id="x-direct-result" role="status"></div>
+            </form>
+          </section>
+
           <div class="split-layout social-split">
             <!-- Saved Playbooks List -->
             <div class="pane pane-list">
@@ -277,10 +318,10 @@
               </div>
             </div>
 
-            <!-- Playbook Inspector & Runner -->
+            <!-- Playbook Inspector, Step Editor & Runner -->
             <div class="pane pane-detail" id="playbook-detail-pane">
               <div class="empty-state" id="playbook-empty-state">
-                <p>Select a saved playbook to inspect recorded steps, supply caption/title/media, and run with live step telemetry.</p>
+                <p>Select a saved playbook to edit recorded steps, supply caption/title/media, and run with live step telemetry.</p>
               </div>
 
               <div class="playbook-workspace is-hidden" id="playbook-workspace">
@@ -289,7 +330,10 @@
                     <div class="eyebrow" id="pb-platform-badge">PLAYBOOK</div>
                     <h2 class="detail-title" id="pb-title">Playbook Name</h2>
                   </div>
-                  <button class="btn-primary" type="button" id="pb-run-btn">▶ Run Playbook</button>
+                  <div class="header-actions">
+                    <button class="ghost-btn ghost-btn--sm" type="button" id="pb-save-btn">Save Playbook</button>
+                    <button class="btn-primary" type="button" id="pb-run-btn">▶ Run Playbook</button>
+                  </div>
                 </div>
 
                 <div class="pb-grid">
@@ -319,13 +363,17 @@
                     </div>
                   </div>
 
-                  <!-- Recorded Steps Inspector -->
+                  <!-- Visual Playbook Step Editor -->
                   <div class="pb-section">
                     <div class="panel-head">
-                      <span class="eyebrow">RECORDED STEPS</span>
-                      <span class="count-pill" id="pb-steps-count">0</span>
+                      <div class="head-inline">
+                        <span class="eyebrow">STEP EDITOR</span>
+                        <span class="count-pill" id="pb-steps-count">0</span>
+                        <span class="status-pill is-warn is-hidden" id="pb-dirty-pill">UNSAVED</span>
+                      </div>
+                      <button class="ghost-btn ghost-btn--sm" type="button" id="pb-add-step-btn">+ Add Step</button>
                     </div>
-                    <ol class="steps-list" id="pb-steps-list"></ol>
+                    <div class="steps-editor-list" id="pb-steps-list"></div>
                   </div>
                 </div>
 
@@ -344,6 +392,17 @@
               </div>
             </div>
           </div>
+
+          <!-- Recent Runs History -->
+          <section class="card runs-history-card" aria-label="Recent Social Playbook Runs">
+            <div class="panel-head">
+              <span class="eyebrow">RECENT RUNS HISTORY</span>
+              <span class="count-pill" id="social-runs-count">0</span>
+            </div>
+            <div class="runs-history-list" id="social-runs-list">
+              <div class="empty-inline">No recent playbook runs recorded yet.</div>
+            </div>
+          </section>
         </section>
 
         <!-- 04 · COVE -->
@@ -409,15 +468,20 @@
               <div class="eyebrow">05 · SYSTEM &amp; PHONE PAIRING</div>
               <h1 class="view-title">Daemon Fleet &amp; Tailscale Deck</h1>
             </div>
-            <button class="ghost-btn" type="button" id="system-refresh-btn">Refresh</button>
+            <div class="header-actions">
+              <button class="btn-primary" type="button" id="sync-vault-btn">Sync Chronicle Vault</button>
+              <button class="ghost-btn" type="button" id="system-refresh-btn">Refresh</button>
+            </div>
           </div>
 
+          <div class="inline-result is-hidden" id="sync-vault-status" role="status"></div>
+
           <div class="system-grid">
-            <!-- Phone Pairing Card -->
-            <section class="card pairing-card" aria-label="Tailscale Phone Pairing">
-              <div class="eyebrow">TAILSCALE PHONE PAIRING</div>
-              <h2 class="card-title">Scan to Open on iOS / Android</h2>
-              <p class="card-copy">Open on your phone over Tailscale, then tap <strong>Share → Add to Home Screen</strong> to install Zoth Bot OS as a standalone PWA.</p>
+            <!-- Phone Pairing & Android APK Card -->
+            <section class="card pairing-card" aria-label="Tailscale Phone Pairing and Android APK">
+              <div class="eyebrow">TAILSCALE PHONE PAIRING &amp; ANDROID APK</div>
+              <h2 class="card-title">Scan or Install on Android / iOS</h2>
+              <p class="card-copy">Open over Tailscale and add to Home Screen, or install the standalone Android APK directly on your phone.</p>
               <div class="pairing-body">
                 <div class="qr-frame" id="tailscale-qr" aria-label="QR code for Tailscale phone URL"></div>
                 <div class="pairing-details">
@@ -425,22 +489,57 @@
                     <code id="tailscale-url-text">https://zothos.tailb0828c.ts.net:8190</code>
                   </div>
                   <div class="pairing-actions">
-                    <button class="btn-primary" type="button" id="copy-tailscale-btn">Copy URL</button>
+                    <button class="ghost-btn" type="button" id="copy-tailscale-btn">Copy URL</button>
                     <a class="ghost-btn" id="open-tailscale-link" href="https://zothos.tailb0828c.ts.net:8190" target="_blank" rel="noopener noreferrer">Open</a>
                   </div>
-                  <div class="comfy-card" id="zoth-comfy-card">
-                    <div class="panel-head">
-                      <span class="eyebrow">ZOTH-COMFY PIPELINE</span>
-                      <span class="status-pill" id="comfy-status-pill">CHECKING</span>
+                  <div class="apk-download-card">
+                    <div class="apk-meta">
+                      <span class="eyebrow">ANDROID NATIVE SHELL</span>
+                      <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <p class="comfy-detail" id="comfy-status-detail">Inspecting ComfyUI / zoth-comfy node…</p>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.1.0.apk" download="zoth-bot-os-v1.1.0.apk">Download Android APK v1.1.0</a>
                   </div>
                 </div>
               </div>
             </section>
 
+            <!-- Comfy Cloud Asset Foundry Card -->
+            <section class="card comfy-foundry-card" id="zoth-comfy-card" aria-label="Comfy Cloud Asset Foundry">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">COMFY CLOUD ASSET FOUNDRY</span>
+                  <h2 class="card-title">Visual Asset Render Pipeline</h2>
+                </div>
+                <span class="status-pill" id="comfy-status-pill">CHECKING</span>
+              </div>
+              <p class="comfy-detail" id="comfy-status-detail">Inspecting ComfyUI / zoth-comfy node…</p>
+              <form class="comfy-form" id="comfy-render-form">
+                <label class="field-label">
+                  <span>Preset</span>
+                  <select id="comfy-preset-select" class="select-control">
+                    <option value="hero-dark">Hero Dark (16:9)</option>
+                    <option value="social-square">Social Square (1:1)</option>
+                    <option value="thumbnail-16x9">YouTube Thumbnail (16:9)</option>
+                    <option value="obsidian-portrait">Obsidian Portrait (9:16)</option>
+                  </select>
+                </label>
+                <label class="field-label">
+                  <span>Prompt Override (optional)</span>
+                  <input type="text" id="comfy-prompt-input" class="text-input text-input--sm" placeholder="Custom scene, lighting, or subject…">
+                </label>
+                <div class="comfy-actions">
+                  <label class="toggle-check">
+                    <input type="checkbox" id="comfy-dry-run" checked>
+                    <span>Dry-Run Preview</span>
+                  </label>
+                  <button class="btn-primary" type="submit" id="comfy-render-btn">Dry-Run / Render</button>
+                </div>
+                <div class="inline-result is-hidden" id="comfy-render-result" role="status"></div>
+              </form>
+            </section>
+
             <!-- Live Daemon Fleet -->
-            <section class="card fleet-card" aria-label="Daemon Fleet Status">
+            <section class="card fleet-card fleet-card--full" aria-label="Daemon Fleet Status">
               <div class="panel-head">
                 <span class="eyebrow">DAEMON FLEET</span>
                 <span class="count-pill" id="fleet-online-pill">—</span>

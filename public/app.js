@@ -3,6 +3,8 @@
 
   const DEFAULT_TAILSCALE_URL = 'https://zothos.tailb0828c.ts.net:8190';
   const SOLANA_TIP_ADDRESS = 'GG2eQbVh8ut1BK6j1A2tz7pSySdLpD38BgyEhGcxdXoK';
+  const CHAT_STORAGE_KEY = 'zoth_bot_chat_history_v1';
+  const MAX_PERSISTED_MESSAGES = 60;
 
   const state = {
     tab: 'chat',
@@ -18,19 +20,27 @@
     messages: [],
     activeJobId: null,
     eventSource: null,
+    speechRecognition: null,
+    isRecordingVoice: false,
+    voiceBaseText: '',
     convoFamily: 'all',
     convoSearch: '',
     convos: [],
     continuity: [],
     selectedConvo: null,
     socialProfiles: [],
+    xConnector: null,
     playbooks: [],
     selectedPlaybook: null,
+    editingSteps: [],
+    playbookDirty: false,
     playbookMediaPath: '',
     recording: null,
+    socialRuns: [],
     activeRunId: null,
     runPollTimer: null,
     coveSites: [],
+    comfyStatus: null,
     tailscaleUrl: DEFAULT_TAILSCALE_URL
   };
 
@@ -50,26 +60,126 @@
       .replace(/'/g, '&#39;');
   }
 
-  function renderMarkdownLite(raw) {
-    const text = String(raw || '');
-    const codeBlocks = [];
-    const withPlaceholders = text.replace(/```([\w-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
-      const idx = codeBlocks.length;
-      codeBlocks.push(`<pre><code>${escapeHtml(code.trimEnd())}</code></pre>`);
-      return `@@CODEBLOCK_${idx}@@`;
+  function formatInlineMarkdown(escapedLine) {
+    const inlineCode = [];
+    let out = escapedLine.replace(/`([^`\n]+)`/g, (_, code) => {
+      const idx = inlineCode.length;
+      inlineCode.push(`<code>${code}</code>`);
+      return `@@INLINECODE_${idx}@@`;
     });
 
-    let html = escapeHtml(withPlaceholders)
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    out = out
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>')
-      .replace(/\n/g, '<br>');
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>')
+      .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 
+    inlineCode.forEach((snippet, idx) => {
+      out = out.replace(`@@INLINECODE_${idx}@@`, snippet);
+    });
+    return out;
+  }
+
+  function renderMarkdown(raw) {
+    const text = String(raw || '').replace(/\r\n/g, '\n');
+    const codeBlocks = [];
+
+    const withPlaceholders = text.replace(/```([\w.+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      const safeLang = escapeHtml((lang || 'code').trim() || 'code');
+      const safeCode = escapeHtml(code.replace(/\n$/, ''));
+      codeBlocks.push(
+        `<div class="code-block">` +
+          `<div class="code-block-head">` +
+            `<span class="code-lang">${safeLang}</span>` +
+            `<button class="code-copy-btn" type="button">Copy</button>` +
+          `</div>` +
+          `<pre><code>${safeCode}</code></pre>` +
+        `</div>`
+      );
+      return `\n@@CODEBLOCK_${idx}@@\n`;
+    });
+
+    const lines = escapeHtml(withPlaceholders).split('\n');
+    const parts = [];
+    let listType = null;
+    let paraLines = [];
+
+    const flushPara = () => {
+      if (!paraLines.length) return;
+      parts.push(`<p class="md-p">${paraLines.map(formatInlineMarkdown).join('<br>')}</p>`);
+      paraLines = [];
+    };
+
+    const closeList = () => {
+      if (!listType) return;
+      parts.push(listType === 'ol' ? '</ol>' : '</ul>');
+      listType = null;
+    };
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+
+      if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) {
+        flushPara();
+        closeList();
+        parts.push(trimmed);
+        continue;
+      }
+
+      if (!trimmed) {
+        flushPara();
+        closeList();
+        continue;
+      }
+
+      const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (headingMatch) {
+        flushPara();
+        closeList();
+        const level = Math.min(headingMatch[1].length, 3);
+        parts.push(`<h${level + 2} class="md-h${level}">${formatInlineMarkdown(headingMatch[2])}</h${level + 2}>`);
+        continue;
+      }
+
+      const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+      if (ulMatch) {
+        flushPara();
+        if (listType !== 'ul') {
+          closeList();
+          parts.push('<ul class="md-list">');
+          listType = 'ul';
+        }
+        parts.push(`<li>${formatInlineMarkdown(ulMatch[1])}</li>`);
+        continue;
+      }
+
+      const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+      if (olMatch) {
+        flushPara();
+        if (listType !== 'ol') {
+          closeList();
+          parts.push('<ol class="md-list">');
+          listType = 'ol';
+        }
+        parts.push(`<li>${formatInlineMarkdown(olMatch[1])}</li>`);
+        continue;
+      }
+
+      closeList();
+      paraLines.push(line);
+    }
+
+    flushPara();
+    closeList();
+
+    let html = parts.join('');
     codeBlocks.forEach((block, idx) => {
       html = html.replace(`@@CODEBLOCK_${idx}@@`, block);
     });
     return html;
   }
+
+  const renderMarkdownLite = renderMarkdown;
 
   function toast(message) {
     const region = $('#toast-region');
@@ -328,6 +438,143 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
+  function saveChatHistory() {
+    try {
+      const persisted = state.messages.slice(-MAX_PERSISTED_MESSAGES).map((m) => ({
+        id: m.id,
+        role: m.role,
+        engine: m.engine,
+        model: m.model,
+        text: m.text || '',
+        tools: Array.isArray(m.tools) ? m.tools : [],
+        attachments: Array.isArray(m.attachments) ? m.attachments : [],
+        streaming: false
+      }));
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify({
+        engine: state.engine,
+        sessionId: state.sessionId,
+        messages: persisted
+      }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function restoreChatHistory() {
+    try {
+      const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.messages) && parsed.messages.length) {
+        state.messages = parsed.messages.slice(-MAX_PERSISTED_MESSAGES).map((m) => ({
+          ...m,
+          streaming: false
+        }));
+      }
+      if (parsed?.engine && ['hermes', 'agy', 'cove'].includes(parsed.engine)) {
+        state.engine = parsed.engine;
+      }
+      if (parsed?.sessionId) {
+        setSessionId(parsed.sessionId);
+      }
+    } catch {
+      // Ignore corrupt storage
+    }
+  }
+
+  function clearChatHistory() {
+    stopActiveChat();
+    state.messages = [];
+    setSessionId(null);
+    try {
+      localStorage.removeItem(CHAT_STORAGE_KEY);
+    } catch {}
+    renderChatFeed();
+    toast('Chat history cleared');
+  }
+
+  function initVoiceInput() {
+    const btn = $('#chat-voice-btn');
+    if (!btn) return;
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      btn.classList.add('is-unsupported');
+      btn.title = 'Voice input not supported in this browser';
+      btn.addEventListener('click', () => {
+        toast('Voice input is not supported in this browser');
+      });
+      return;
+    }
+
+    const setVoiceState = (recording) => {
+      state.isRecordingVoice = recording;
+      btn.classList.toggle('is-recording', recording);
+      btn.setAttribute('aria-pressed', recording ? 'true' : 'false');
+      btn.title = recording ? 'Stop voice dictation' : 'Dictate prompt with voice';
+    };
+
+    const rec = new SpeechRec();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = navigator.language || 'en-US';
+    state.speechRecognition = rec;
+
+    rec.onstart = () => {
+      const input = $('#chat-input');
+      state.voiceBaseText = input ? input.value.trim() : '';
+      setVoiceState(true);
+      toast('Listening… speak your prompt');
+    };
+
+    rec.onresult = (event) => {
+      const input = $('#chat-input');
+      if (!input) return;
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      const combined = [state.voiceBaseText, transcript.trim()].filter(Boolean).join(' ');
+      input.value = combined;
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
+    };
+
+    rec.onerror = (event) => {
+      setVoiceState(false);
+      if (event.error && event.error !== 'no-speech' && event.error !== 'aborted') {
+        toast(`Voice input error: ${event.error}`);
+      }
+    };
+
+    rec.onend = () => {
+      setVoiceState(false);
+    };
+
+    btn.addEventListener('click', () => {
+      if (state.isRecordingVoice) {
+        try { rec.stop(); } catch {}
+      } else {
+        try { rec.start(); } catch {
+          toast('Unable to start microphone');
+        }
+      }
+    });
+  }
+
+  function handleCodeCopyClick(e) {
+    const btn = e.target.closest('.code-copy-btn');
+    if (!btn) return;
+    const block = btn.closest('.code-block');
+    const codeEl = block?.querySelector('pre code');
+    if (!codeEl) return;
+    copyText(codeEl.textContent || '', 'Code copied');
+    const prev = btn.textContent;
+    btn.textContent = 'Copied';
+    setTimeout(() => {
+      btn.textContent = prev;
+    }, 1500);
+  }
+
   function createMessageNode(m) {
     const wrap = document.createElement('article');
     wrap.className = `msg msg--${m.role === 'user' ? 'user' : 'assistant'}`;
@@ -356,7 +603,7 @@
 
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble';
-    bubble.innerHTML = m.text ? renderMarkdownLite(m.text) : (m.streaming ? '<em>Thinking…</em>' : '');
+    bubble.innerHTML = m.text ? renderMarkdown(m.text) : (m.streaming ? '<em>Thinking…</em>' : '');
     wrap.appendChild(bubble);
 
     return wrap;
@@ -419,6 +666,7 @@
       streaming: true
     };
     state.messages.push(userMsg, assistantMsg);
+    saveChatHistory();
     renderChatFeed();
     setStreamingUi(true);
 
@@ -441,6 +689,7 @@
       if (!jobId && (res.reply || res.response || res.text)) {
         assistantMsg.text = res.reply || res.response || res.text;
         assistantMsg.streaming = false;
+        saveChatHistory();
         updateStreamingNode(assistantMsg);
         setStreamingUi(false);
         return;
@@ -476,6 +725,7 @@
         if (type === 'error' || evt.error) {
           assistantMsg.text += `\n\n**Error:** ${evt.error || evt.message || 'Stream error'}`;
           assistantMsg.streaming = false;
+          saveChatHistory();
           updateStreamingNode(assistantMsg);
           stopActiveChat();
           return;
@@ -484,6 +734,7 @@
         if (type === 'done' || type === 'complete' || evt.done === true) {
           if (evt.text && !assistantMsg.text) assistantMsg.text = evt.text;
           assistantMsg.streaming = false;
+          saveChatHistory();
           updateStreamingNode(assistantMsg);
           stopActiveChat();
           return;
@@ -508,6 +759,7 @@
             }
           } else if (evtName === 'done' || evtName === 'complete') {
             assistantMsg.streaming = false;
+            saveChatHistory();
             updateStreamingNode(assistantMsg);
             stopActiveChat();
           }
@@ -518,6 +770,7 @@
         if (assistantMsg.streaming) {
           assistantMsg.streaming = false;
           if (!assistantMsg.text) assistantMsg.text = '_Stream closed._';
+          saveChatHistory();
           updateStreamingNode(assistantMsg);
         }
         stopActiveChat();
@@ -525,6 +778,7 @@
     } catch (err) {
       assistantMsg.text = `**Request failed:** ${err.message}`;
       assistantMsg.streaming = false;
+      saveChatHistory();
       updateStreamingNode(assistantMsg);
       setStreamingUi(false);
     }
@@ -676,9 +930,10 @@
 
   async function loadSocial() {
     try {
-      const [profilesData, playbooksData] = await Promise.all([
+      const [profilesData, playbooksData, runsData] = await Promise.all([
         apiJson('/api/social/profiles').catch(() => null),
-        apiJson('/api/social/playbooks').catch(() => null)
+        apiJson('/api/social/playbooks').catch(() => null),
+        apiJson('/api/social/runs').catch(() => null)
       ]);
 
       let rawProfiles = [];
@@ -701,15 +956,98 @@
         { platform: 'x', name: 'X', logged_in: false }
       ];
 
+      state.xConnector = profilesData?.x_connector || null;
+      renderXConnectorStatus();
+
       state.playbooks = Array.isArray(playbooksData)
         ? playbooksData
         : (playbooksData?.playbooks || playbooksData?.items || []);
 
+      state.socialRuns = Array.isArray(runsData)
+        ? runsData
+        : (runsData?.runs || runsData?.items || []);
+
       renderSocialProfiles();
       renderPlaybooksList();
+      renderSocialRuns();
     } catch (err) {
       toast(`Social load error: ${err.message}`);
     }
+  }
+
+  async function loadSocialRuns() {
+    try {
+      const runsData = await apiJson('/api/social/runs');
+      state.socialRuns = Array.isArray(runsData)
+        ? runsData
+        : (runsData?.runs || runsData?.items || []);
+      renderSocialRuns();
+    } catch {
+      // Ignore transient polling errors
+    }
+  }
+
+  function renderXConnectorStatus() {
+    const pill = $('#x-connector-pill');
+    if (!pill) return;
+    const xc = state.xConnector;
+    if (!xc) {
+      pill.textContent = 'STANDBY';
+      pill.className = 'status-pill is-warn';
+      return;
+    }
+    if (xc.online) {
+      const count = Number(xc.connected_count || 0);
+      pill.textContent = count > 0 ? `ONLINE · ${count} ACCT${count === 1 ? '' : 'S'}` : 'ONLINE';
+      pill.className = 'status-pill is-ok';
+    } else {
+      pill.textContent = 'OFFLINE';
+      pill.className = 'status-pill is-err';
+    }
+  }
+
+  function renderSocialRuns() {
+    const list = $('#social-runs-list');
+    const count = $('#social-runs-count');
+    if (count) count.textContent = String(state.socialRuns.length);
+    if (!list) return;
+
+    if (!state.socialRuns.length) {
+      list.innerHTML = '<div class="empty-inline">No recent playbook runs recorded yet.</div>';
+      return;
+    }
+
+    list.innerHTML = state.socialRuns.slice(0, 15).map((r) => {
+      const st = String(r.status || 'unknown').toLowerCase();
+      const pillClass = ['completed', 'done', 'success'].includes(st)
+        ? 'is-ok'
+        : (['failed', 'error'].includes(st) ? 'is-err' : 'is-warn');
+      const total = r.total_steps ?? (Array.isArray(r.steps_log) ? r.steps_log.length : 0);
+      const done = r.completed_steps ?? total;
+      const shotUrl = r.screenshot_url || (r.screenshot_filename ? `/screenshots/${encodeURIComponent(r.screenshot_filename)}` : '');
+      const started = formatTime(r.started_at || r.finished_at);
+      return `
+        <article class="run-history-item">
+          <div class="run-history-top">
+            <div class="head-inline">
+              <strong class="list-card-title">${escapeHtml(r.playbook_name || r.slug || r.run_id || 'Run')}</strong>
+              <span class="count-pill">${escapeHtml((r.platform || 'WEB').toUpperCase())}</span>
+            </div>
+            <div class="head-inline">
+              <span class="count-pill">${done}/${total} steps</span>
+              <span class="status-pill ${pillClass}">${escapeHtml(st.toUpperCase())}</span>
+            </div>
+          </div>
+          <div class="run-history-meta">${escapeHtml(r.run_id || '')}${started ? ` · ${escapeHtml(started)}` : ''}${r.error ? ` · ${escapeHtml(r.error)}` : ''}</div>
+          ${shotUrl ? `
+            <details class="run-shot-details">
+              <summary>View Confirmation Screenshot</summary>
+              <img src="${escapeHtml(shotUrl)}" alt="Confirmation screenshot for ${escapeHtml(r.playbook_name || r.slug || 'run')}" loading="lazy">
+            </details>
+          ` : ''}
+        </article>
+      `;
+    }).join('');
   }
 
   function renderSocialProfiles() {
@@ -763,11 +1101,199 @@
     }).join('');
   }
 
+  const STEP_ACTIONS = ['goto', 'click', 'fill', 'upload', 'press', 'wait'];
+
+  function setPlaybookDirty(dirty) {
+    state.playbookDirty = Boolean(dirty);
+    $('#pb-dirty-pill')?.classList.toggle('is-hidden', !state.playbookDirty);
+  }
+
+  function normalizeStepForEdit(s) {
+    const action = STEP_ACTIONS.includes(String(s?.action || '').toLowerCase())
+      ? String(s.action).toLowerCase()
+      : 'click';
+    return {
+      ...s,
+      action,
+      selector: action === 'goto' ? (s.url || s.selector || '') : (s.selector || ''),
+      value: action === 'press'
+        ? (s.key ?? s.value ?? 'Enter')
+        : (action === 'wait' ? String(s.ms ?? s.value ?? 1000) : (s.value ?? s.file_path ?? '')),
+      optional: Boolean(s?.optional)
+    };
+  }
+
+  function renderStepEditor() {
+    const list = $('#pb-steps-list');
+    const count = $('#pb-steps-count');
+    const steps = state.editingSteps || [];
+    if (count) count.textContent = String(steps.length);
+    if (!list) return;
+
+    if (!steps.length) {
+      list.innerHTML = '<div class="empty-inline">No steps yet. Tap <strong>+ Add Step</strong> to build a workflow.</div>';
+      return;
+    }
+
+    list.innerHTML = steps.map((s, idx) => {
+      const action = s.action || 'click';
+      const selPlaceholder = action === 'goto'
+        ? 'Target URL (e.g. https://x.com/compose/post)'
+        : (action === 'wait' ? 'Optional label' : 'CSS / Playwright selector');
+      const valPlaceholder = action === 'fill'
+        ? 'Value or {{caption}} / {{title}}'
+        : (action === 'upload'
+          ? '{{media_path}}'
+          : (action === 'press'
+            ? 'Key (e.g. Enter, Control+Enter)'
+            : (action === 'wait' ? 'Duration in ms (e.g. 1200)' : 'Optional value')));
+      const hideVal = action === 'goto' || action === 'click';
+      const optionsHtml = STEP_ACTIONS.map((a) =>
+        `<option value="${a}" ${action === a ? 'selected' : ''}>${a.toUpperCase()}</option>`
+      ).join('');
+
+      return `
+        <div class="step-editor-card" data-step-index="${idx}">
+          <div class="step-editor-top">
+            <span class="step-index-badge">STEP ${String(idx + 1).padStart(2, '0')}</span>
+            <div class="step-editor-actions">
+              <button class="step-btn" type="button" data-step-move="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move step up" title="Move up">↑</button>
+              <button class="step-btn" type="button" data-step-move="1" ${idx === steps.length - 1 ? 'disabled' : ''} aria-label="Move step down" title="Move down">↓</button>
+              <button class="step-btn step-btn--danger" type="button" data-step-delete aria-label="Delete step" title="Delete step">×</button>
+            </div>
+          </div>
+          <div class="step-editor-row">
+            <select class="select-control step-select" data-step-field="action" aria-label="Step action">${optionsHtml}</select>
+            <label class="toggle-check">
+              <input type="checkbox" data-step-field="optional" ${s.optional ? 'checked' : ''}>
+              <span>Optional</span>
+            </label>
+          </div>
+          <div class="step-editor-fields">
+            <input type="text" class="text-input text-input--sm" data-step-field="selector" value="${escapeHtml(s.selector || '')}" placeholder="${escapeHtml(selPlaceholder)}" aria-label="Step selector or URL">
+            ${hideVal ? '' : `<input type="text" class="text-input text-input--sm" data-step-field="value" value="${escapeHtml(s.value ?? '')}" placeholder="${escapeHtml(valPlaceholder)}" aria-label="Step value">`}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function saveSelectedPlaybook() {
+    if (!state.selectedPlaybook) return;
+    const pb = state.selectedPlaybook;
+    const cleanedSteps = state.editingSteps.map((s) => {
+      const action = s.action || 'click';
+      const out = { action };
+      if (s.optional) out.optional = true;
+      if (s.label) out.label = s.label;
+      if (s.contenteditable) out.contenteditable = true;
+
+      if (action === 'goto') {
+        out.url = String(s.selector || '').trim();
+      } else if (action === 'wait') {
+        const ms = parseInt(String(s.value || '1000'), 10);
+        out.ms = Number.isFinite(ms) && ms > 0 ? ms : 1000;
+        if (s.selector) out.label = String(s.selector).trim();
+      } else if (action === 'press') {
+        out.key = String(s.value || 'Enter').trim() || 'Enter';
+        if (s.selector) out.selector = String(s.selector).trim();
+      } else if (action === 'upload') {
+        out.selector = String(s.selector || 'input[type="file"]').trim();
+        out.value = String(s.value || '{{media_path}}').trim();
+      } else if (action === 'fill') {
+        out.selector = String(s.selector || '').trim();
+        out.value = String(s.value ?? '');
+      } else {
+        out.selector = String(s.selector || '').trim();
+      }
+      return out;
+    });
+
+    const saveBtn = $('#pb-save-btn');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await apiJson('/api/social/playbooks', {
+        method: 'POST',
+        body: {
+          slug: pb.slug,
+          name: pb.name || pb.slug,
+          platform: pb.platform || 'x',
+          description: pb.description || '',
+          steps: cleanedSteps
+        }
+      });
+      const updated = res.playbook || { ...pb, steps: cleanedSteps };
+      state.selectedPlaybook = { ...updated, slug: updated.slug || pb.slug };
+      state.playbooks = state.playbooks.map((item) =>
+        (item.slug || item.id || item.name) === pb.slug ? state.selectedPlaybook : item
+      );
+      state.editingSteps = (state.selectedPlaybook.steps || []).map(normalizeStepForEdit);
+      setPlaybookDirty(false);
+      renderPlaybooksList();
+      renderStepEditor();
+      toast(`Saved playbook "${state.selectedPlaybook.name || pb.slug}"`);
+    } catch (err) {
+      toast(`Save failed: ${err.message}`);
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  async function submitDirectXPost() {
+    const textEl = $('#x-direct-text');
+    const accountEl = $('#x-direct-account');
+    const dryRunEl = $('#x-direct-dry-run');
+    const btn = $('#x-direct-submit-btn');
+    const resultEl = $('#x-direct-result');
+
+    const text = (textEl?.value || '').trim();
+    if (!text) {
+      toast('Enter post text before dispatching');
+      textEl?.focus();
+      return;
+    }
+
+    const dryRun = Boolean(dryRunEl?.checked);
+    const account = (accountEl?.value || '').trim();
+    if (btn) btn.disabled = true;
+    if (resultEl) {
+      resultEl.className = 'inline-result';
+      resultEl.textContent = dryRun ? 'Running dry-run preview…' : 'Posting to X…';
+    }
+
+    try {
+      const res = await apiJson('/api/social/x-direct', {
+        method: 'POST',
+        body: {
+          text,
+          account: account || undefined,
+          dry_run: dryRun
+        }
+      });
+      if (resultEl) {
+        resultEl.className = 'inline-result is-ok';
+        const summary = res.message || (dryRun ? 'Dry-run preview validated.' : 'Posted to X.');
+        resultEl.innerHTML = `<strong>${escapeHtml(summary)}</strong><pre>${escapeHtml(JSON.stringify(res, null, 2))}</pre>`;
+      }
+      toast(dryRun ? 'X dry-run preview ready' : 'Posted to X');
+    } catch (err) {
+      if (resultEl) {
+        resultEl.className = 'inline-result is-err';
+        resultEl.textContent = `X Direct dispatch failed: ${err.message}`;
+      }
+      toast(`X dispatch failed: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   function selectPlaybook(slug) {
     const pb = state.playbooks.find((p) => (p.slug || p.id || p.name) === slug);
     if (!pb) return;
     state.selectedPlaybook = { ...pb, slug };
     state.playbookMediaPath = '';
+    state.editingSteps = (Array.isArray(pb.steps) ? pb.steps : []).map(normalizeStepForEdit);
+    setPlaybookDirty(false);
     renderPlaybooksList();
 
     $('#playbook-empty-state')?.classList.add('is-hidden');
@@ -776,19 +1302,11 @@
     $('#pb-title').textContent = pb.name || slug;
     $('#pb-media-status').textContent = 'No file attached';
 
-    const steps = Array.isArray(pb.steps) ? pb.steps : [];
-    $('#pb-steps-count').textContent = String(steps.length);
-    $('#pb-steps-list').innerHTML = steps.length
-      ? steps.map((s) => {
-          const action = s.action || s.type || 'step';
-          const target = s.selector || s.url || s.target || s.description || s.value || '';
-          return `<li><span class="step-action">${escapeHtml(action)}</span>${escapeHtml(target)}</li>`;
-        }).join('')
-      : '<li>No step details exposed.</li>';
+    renderStepEditor();
 
     // Render any extra parameters beyond title/caption/media
     const extraWrap = $('#pb-extra-params');
-    const extras = (pb.params || pb.parameters || []).filter((k) => {
+    const extras = (pb.variables || pb.params || pb.parameters || []).filter((k) => {
       const name = typeof k === 'string' ? k : k.name;
       return name && !['title', 'caption', 'media', 'media_path', 'file'].includes(name.toLowerCase());
     });
@@ -894,10 +1412,12 @@
       try {
         const data = await apiJson(`/api/social/runs/${encodeURIComponent(runId)}`);
         renderRunStatus(data);
-        const st = String(data.status || '').toLowerCase();
+        const runObj = data.run || data;
+        const st = String(runObj.status || '').toLowerCase();
         if (['completed', 'done', 'success', 'failed', 'error', 'cancelled'].includes(st)) {
           clearInterval(state.runPollTimer);
           state.runPollTimer = null;
+          loadSocialRuns();
         }
       } catch (err) {
         clearInterval(state.runPollTimer);
@@ -909,30 +1429,35 @@
   }
 
   function renderRunStatus(data) {
+    const run = data?.run || data || {};
     const statusPill = $('#pb-run-status');
     const stepsWrap = $('#pb-run-steps');
     const shotWrap = $('#pb-run-screenshot-wrap');
     const shotImg = $('#pb-run-screenshot');
 
-    const st = String(data.status || 'running').toLowerCase();
+    const st = String(run.status || 'running').toLowerCase();
     statusPill.textContent = st.toUpperCase();
     statusPill.className = `status-pill ${['completed', 'done', 'success'].includes(st) ? 'is-ok' : (['failed', 'error'].includes(st) ? 'is-err' : 'is-warn')}`;
 
-    const steps = data.steps || data.progress || data.logs || [];
+    const steps = run.steps_log || run.steps || run.progress || run.logs || [];
     if (steps.length) {
       stepsWrap.innerHTML = steps.map((s, i) => {
         const label = typeof s === 'string' ? s : (s.label || s.action || s.message || `Step ${i + 1}`);
+        const detail = typeof s === 'string' ? '' : (s.detail || s.error || '');
         const stepStatus = typeof s === 'string' ? '' : (s.status || '');
         return `
           <div class="run-step-row">
-            <span>${i + 1}. ${escapeHtml(label)}</span>
+            <span>${i + 1}. ${escapeHtml(label)}${detail ? ` — ${escapeHtml(detail)}` : ''}</span>
             ${stepStatus ? `<span class="count-pill">${escapeHtml(stepStatus)}</span>` : ''}
           </div>
         `;
       }).join('');
     }
 
-    const shotUrl = data.screenshot_url || data.screenshot || data.confirmation_screenshot;
+    const shotUrl = run.screenshot_url
+      || (run.screenshot_filename ? `/screenshots/${encodeURIComponent(run.screenshot_filename)}` : '')
+      || run.screenshot
+      || run.confirmation_screenshot;
     if (shotUrl && shotImg && shotWrap) {
       shotImg.src = shotUrl;
       shotWrap.classList.remove('is-hidden');
@@ -1040,20 +1565,9 @@
       const fleetPill = $('#fleet-online-pill');
       if (fleetPill) fleetPill.textContent = `${onlineCount}/${daemons.length} ONLINE`;
 
-      // zoth-comfy dedicated status
-      const comfy = data.zoth_comfy || data.comfy || daemons.find((d) => /comfy/i.test(d.name));
-      const comfyPill = $('#comfy-status-pill');
-      const comfyDetail = $('#comfy-status-detail');
-      if (comfy) {
-        const isUp = Boolean(comfy.online || comfy.ok || comfy.status === 'online' || comfy.status === 'running');
-        comfyPill.textContent = isUp ? 'ONLINE' : 'OFFLINE';
-        comfyPill.className = `status-pill ${isUp ? 'is-ok' : 'is-warn'}`;
-        comfyDetail.textContent = comfy.detail || comfy.url || (comfy.port ? `Port :${comfy.port}` : (isUp ? 'Ready for media generation' : 'Service not currently running'));
-      } else {
-        comfyPill.textContent = 'STANDBY';
-        comfyPill.className = 'status-pill is-warn';
-        comfyDetail.textContent = 'zoth-comfy not reported in fleet payload.';
-      }
+      // zoth-comfy dedicated status (+ live /api/comfy/status probe)
+      const fallbackComfy = data.zoth_comfy || data.comfy || daemons.find((d) => /comfy/i.test(d.name));
+      loadComfyStatus(fallbackComfy);
 
       const grid = $('#daemon-grid');
       grid.innerHTML = daemons.length
@@ -1075,6 +1589,116 @@
       $('#mobile-status-dot')?.classList.add('is-err');
       const grid = $('#daemon-grid');
       if (grid) grid.innerHTML = `<div class="empty-inline">Unable to reach /api/system/status (${escapeHtml(err.message)})</div>`;
+    }
+  }
+
+  async function loadComfyStatus(fallbackComfy = null) {
+    const comfyPill = $('#comfy-status-pill');
+    const comfyDetail = $('#comfy-status-detail');
+    const presetSel = $('#comfy-preset-select');
+
+    let comfy = null;
+    try {
+      comfy = await apiJson('/api/comfy/status');
+    } catch {
+      comfy = fallbackComfy;
+    }
+    state.comfyStatus = comfy;
+
+    if (comfy && comfyPill && comfyDetail) {
+      const isUp = Boolean(comfy.online || comfy.available || comfy.ok || comfy.status === 'online' || comfy.status === 'running' || comfy.status === 'ready');
+      comfyPill.textContent = isUp ? 'ONLINE' : 'OFFLINE';
+      comfyPill.className = `status-pill ${isUp ? 'is-ok' : 'is-warn'}`;
+      comfyDetail.textContent = comfy.detail || comfy.message || comfy.url || (comfy.port ? `Port :${comfy.port}` : (isUp ? 'Comfy Cloud Asset Foundry ready' : 'Comfy bridge offline'));
+
+      const presets = Array.isArray(comfy.presets) ? comfy.presets : [];
+      if (presets.length && presetSel) {
+        const current = presetSel.value;
+        presetSel.innerHTML = presets.map((p) => {
+          const val = typeof p === 'string' ? p : (p.id || p.slug || p.name);
+          const label = typeof p === 'string' ? p : (p.label || p.name || p.id);
+          return `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`;
+        }).join('');
+        if (current && presetSel.querySelector(`option[value="${CSS.escape(current)}"]`)) {
+          presetSel.value = current;
+        }
+      }
+    } else if (comfyPill && comfyDetail) {
+      comfyPill.textContent = 'STANDBY';
+      comfyPill.className = 'status-pill is-warn';
+      comfyDetail.textContent = 'Comfy Cloud status unavailable.';
+    }
+  }
+
+  async function syncChronicleVault() {
+    const btn = $('#sync-vault-btn');
+    const statusEl = $('#sync-vault-status');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Syncing Vault…';
+    }
+    if (statusEl) {
+      statusEl.className = 'inline-result';
+      statusEl.textContent = 'Syncing Chronicle Vault index…';
+    }
+    try {
+      const res = await apiJson('/api/system/sync-vault', { method: 'POST', body: {} });
+      const msg = res.message || res.summary || `Vault synced at ${new Date().toLocaleTimeString()}`;
+      if (statusEl) {
+        statusEl.className = 'inline-result is-ok';
+        statusEl.textContent = `✓ ${msg}`;
+      }
+      toast('Chronicle Vault synced');
+    } catch (err) {
+      if (statusEl) {
+        statusEl.className = 'inline-result is-err';
+        statusEl.textContent = `Sync failed: ${err.message}`;
+      }
+      toast(`Vault sync failed: ${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Sync Chronicle Vault';
+      }
+    }
+  }
+
+  async function submitComfyRender() {
+    const preset = $('#comfy-preset-select')?.value || 'hero-dark';
+    const prompt = ($('#comfy-prompt-input')?.value || '').trim();
+    const dryRun = Boolean($('#comfy-dry-run')?.checked);
+    const btn = $('#comfy-render-btn');
+    const out = $('#comfy-render-result');
+
+    if (btn) btn.disabled = true;
+    if (out) {
+      out.className = 'inline-result';
+      out.textContent = dryRun ? `Preparing dry-run for ${preset}…` : `Dispatching Comfy render (${preset})…`;
+    }
+
+    try {
+      const res = await apiJson('/api/comfy/render', {
+        method: 'POST',
+        body: {
+          preset,
+          prompt: prompt || undefined,
+          dry_run: dryRun
+        }
+      });
+      if (out) {
+        out.className = 'inline-result is-ok';
+        const title = res.message || (dryRun ? `Dry-run ready (${preset})` : `Render queued (${preset})`);
+        out.innerHTML = `<strong>${escapeHtml(title)}</strong><pre>${escapeHtml(JSON.stringify(res, null, 2))}</pre>`;
+      }
+      toast(dryRun ? 'Comfy dry-run ready' : 'Comfy render dispatched');
+    } catch (err) {
+      if (out) {
+        out.className = 'inline-result is-err';
+        out.textContent = `Comfy render failed: ${err.message}`;
+      }
+      toast(`Comfy render failed: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1333,12 +1957,14 @@
       toast('Detached from previous session');
     });
 
-    $('#new-chat-btn')?.addEventListener('click', () => {
-      stopActiveChat();
-      state.messages = [];
-      setSessionId(null);
-      renderChatFeed();
-    });
+    $('#new-chat-btn')?.addEventListener('click', clearChatHistory);
+
+    // Code block 1-tap copy delegation (Chat + Convos)
+    $('#chat-feed')?.addEventListener('click', handleCodeCopyClick);
+    $('#convo-thread-body')?.addEventListener('click', handleCodeCopyClick);
+
+    // Voice-to-text mic button
+    initVoiceInput();
 
     // Quick prompt chips
     $$('.quick-chip').forEach((btn) => {
@@ -1474,6 +2100,88 @@
     });
 
     $('#pb-run-btn')?.addEventListener('click', runSelectedPlaybook);
+    $('#pb-save-btn')?.addEventListener('click', saveSelectedPlaybook);
+
+    // Visual Playbook Step Editor interactions
+    $('#pb-add-step-btn')?.addEventListener('click', () => {
+      state.editingSteps.push({ action: 'click', selector: '', value: '', optional: false });
+      setPlaybookDirty(true);
+      renderStepEditor();
+    });
+
+    $('#pb-steps-list')?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-step-index]');
+      if (!card) return;
+      const idx = Number(card.dataset.stepIndex);
+      if (!Number.isInteger(idx)) return;
+
+      const moveBtn = e.target.closest('[data-step-move]');
+      if (moveBtn) {
+        const delta = Number(moveBtn.dataset.stepMove);
+        const nextIdx = idx + delta;
+        if (nextIdx >= 0 && nextIdx < state.editingSteps.length) {
+          const [moved] = state.editingSteps.splice(idx, 1);
+          state.editingSteps.splice(nextIdx, 0, moved);
+          setPlaybookDirty(true);
+          renderStepEditor();
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-step-delete]')) {
+        state.editingSteps.splice(idx, 1);
+        setPlaybookDirty(true);
+        renderStepEditor();
+      }
+    });
+
+    $('#pb-steps-list')?.addEventListener('input', (e) => {
+      const card = e.target.closest('[data-step-index]');
+      const field = e.target.dataset?.stepField;
+      if (!card || !field) return;
+      const idx = Number(card.dataset.stepIndex);
+      if (!state.editingSteps[idx]) return;
+      if (field === 'selector' || field === 'value') {
+        state.editingSteps[idx][field] = e.target.value;
+        setPlaybookDirty(true);
+      }
+    });
+
+    $('#pb-steps-list')?.addEventListener('change', (e) => {
+      const card = e.target.closest('[data-step-index]');
+      const field = e.target.dataset?.stepField;
+      if (!card || !field) return;
+      const idx = Number(card.dataset.stepIndex);
+      if (!state.editingSteps[idx]) return;
+      if (field === 'action') {
+        state.editingSteps[idx].action = e.target.value;
+        setPlaybookDirty(true);
+        renderStepEditor();
+      } else if (field === 'optional') {
+        state.editingSteps[idx].optional = Boolean(e.target.checked);
+        setPlaybookDirty(true);
+      }
+    });
+
+    // Direct X API card
+    $('#x-direct-text')?.addEventListener('input', (e) => {
+      const len = e.target.value.length;
+      const counter = $('#x-direct-chars');
+      if (counter) {
+        counter.textContent = `${len} / 280`;
+        counter.classList.toggle('is-over', len > 280);
+      }
+    });
+
+    $('#x-direct-dry-run')?.addEventListener('change', (e) => {
+      const btn = $('#x-direct-submit-btn');
+      if (btn) btn.textContent = e.target.checked ? 'Preview Dry-Run' : 'Post to X Live';
+    });
+
+    $('#x-direct-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitDirectXPost();
+    });
 
     // Cove
     $('#cove-refresh-btn')?.addEventListener('click', loadCove);
@@ -1502,8 +2210,13 @@
 
     // System
     $('#system-refresh-btn')?.addEventListener('click', loadSystemStatus);
+    $('#sync-vault-btn')?.addEventListener('click', syncChronicleVault);
     $('#copy-tailscale-btn')?.addEventListener('click', () => {
       copyText(state.tailscaleUrl, 'Tailscale Phone URL copied');
+    });
+    $('#comfy-render-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitComfyRender();
     });
   }
 
@@ -1515,8 +2228,10 @@
 
   function init() {
     applyTheme(state.theme);
+    restoreChatHistory();
     bindEvents();
-    setEngine('hermes');
+    setEngine(state.engine || 'hermes');
+    renderChatFeed();
     renderQrCode('#tailscale-qr', state.tailscaleUrl);
     loadModels();
     loadSystemStatus();
