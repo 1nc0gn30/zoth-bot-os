@@ -37,10 +37,12 @@
     playbookMediaPath: '',
     recording: null,
     socialRuns: [],
+    scheduledPosts: [],
     activeRunId: null,
     runPollTimer: null,
     coveSites: [],
     comfyStatus: null,
+    pendingHostAction: null,
     tailscaleUrl: DEFAULT_TAILSCALE_URL
   };
 
@@ -493,6 +495,103 @@
     toast('Chat history cleared');
   }
 
+  function exportChatMarkdown() {
+    if (!state.messages.length) {
+      toast('No chat messages to export yet');
+      return;
+    }
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    const header = [
+      '# Zoth Bot OS — Chat Export',
+      '',
+      `- **Exported**: ${now.toLocaleString()}`,
+      `- **Engine**: ${(state.engine || 'hermes').toUpperCase()}`,
+      state.model ? `- **Model**: \`${state.model}\`` : null,
+      state.sessionId ? `- **Session**: \`${state.sessionId}\`` : null,
+      '',
+      '---',
+      ''
+    ].filter((line) => line !== null);
+
+    const body = state.messages.map((m) => {
+      const roleLabel = m.role === 'user'
+        ? `## You (${(m.engine || state.engine || 'hermes').toUpperCase()})`
+        : `## ${(m.engine || state.engine || 'hermes').toUpperCase()}${m.model ? ` · ${m.model}` : ''}`;
+      const lines = [roleLabel, ''];
+      if (Array.isArray(m.attachments) && m.attachments.length) {
+        lines.push(`> Attachments: ${m.attachments.map((a) => a.name || a.filename || a.path || 'file').join(', ')}`, '');
+      }
+      if (Array.isArray(m.tools) && m.tools.length) {
+        lines.push(`> Tools: ${m.tools.join(', ')}`, '');
+      }
+      lines.push(m.text || '_Empty message_', '', '---', '');
+      return lines.join('\n');
+    });
+
+    const md = `${header.join('\n')}${body.join('\n')}`;
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `zoth-bot-chat-${stamp}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Exported zoth-bot-chat-${stamp}.md`);
+  }
+
+  function applyShareSheetParams() {
+    const params = new URLSearchParams(window.location.search);
+    const shareTitle = (params.get('share_title') || params.get('title') || '').trim();
+    const shareText = (params.get('share_text') || params.get('text') || '').trim();
+    const shareUrl = (params.get('share_url') || params.get('url') || '').trim();
+    const rawTab = (params.get('tab') || '').trim().toLowerCase();
+    const validTabs = ['chat', 'convos', 'social', 'cove', 'system'];
+    const targetTab = validTabs.includes(rawTab) ? rawTab : '';
+
+    const combinedParts = [shareTitle, shareText, shareUrl].filter(Boolean);
+    const combined = combinedParts.join('\n\n');
+
+    if (targetTab) {
+      switchTab(targetTab);
+    }
+
+    if (combined) {
+      if (targetTab === 'social') {
+        const xInput = $('#x-direct-text');
+        if (xInput) {
+          xInput.value = combined;
+          xInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        const pbTitle = $('#pb-param-title');
+        if (pbTitle && shareTitle) pbTitle.value = shareTitle;
+        const pbCaption = $('#pb-param-caption');
+        if (pbCaption) pbCaption.value = [shareText, shareUrl].filter(Boolean).join('\n') || combined;
+        toast('Shared content loaded into Social');
+      } else {
+        if (!targetTab) switchTab('chat');
+        const chatInput = $('#chat-input');
+        if (chatInput) {
+          chatInput.value = combined;
+          chatInput.style.height = 'auto';
+          chatInput.style.height = `${Math.min(chatInput.scrollHeight, 150)}px`;
+          chatInput.focus();
+        }
+        toast('Shared content ready in Chat');
+      }
+    }
+
+    if (shareTitle || shareText || shareUrl || targetTab) {
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+      } catch {}
+    }
+  }
+
   function initVoiceInput() {
     const btn = $('#chat-voice-btn');
     if (!btn) return;
@@ -932,10 +1031,11 @@
 
   async function loadSocial() {
     try {
-      const [profilesData, playbooksData, runsData] = await Promise.all([
+      const [profilesData, playbooksData, runsData, scheduleData] = await Promise.all([
         apiJson('/api/social/profiles').catch(() => null),
         apiJson('/api/social/playbooks').catch(() => null),
-        apiJson('/api/social/runs').catch(() => null)
+        apiJson('/api/social/runs').catch(() => null),
+        apiJson('/api/social/schedule').catch(() => null)
       ]);
 
       let rawProfiles = [];
@@ -969,11 +1069,147 @@
         ? runsData
         : (runsData?.runs || runsData?.items || []);
 
+      state.scheduledPosts = normalizeScheduledPosts(scheduleData);
+
       renderSocialProfiles();
       renderPlaybooksList();
+      renderScheduledQueue();
       renderSocialRuns();
     } catch (err) {
       toast(`Social load error: ${err.message}`);
+    }
+  }
+
+  function normalizeScheduledPosts(data) {
+    if (!data || typeof data === 'string') return [];
+    if (Array.isArray(data)) return data;
+    return data.scheduled || data.schedules || data.jobs || data.queue || data.items || [];
+  }
+
+  async function loadScheduledQueue() {
+    try {
+      const data = await apiJson('/api/social/schedule');
+      state.scheduledPosts = normalizeScheduledPosts(data);
+    } catch {
+      state.scheduledPosts = [];
+    }
+    renderScheduledQueue();
+  }
+
+  function renderScheduledQueue() {
+    const list = $('#social-schedule-list');
+    const count = $('#social-schedule-count');
+    const items = state.scheduledPosts || [];
+    if (count) count.textContent = String(items.length);
+    if (!list) return;
+
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-inline">No upcoming scheduled posts. Pick a playbook and set a time to queue one.</div>';
+      return;
+    }
+
+    list.innerHTML = items.map((item) => {
+      const id = item.id || item.job_id || item.schedule_id || '';
+      const name = item.playbook_name || item.name || item.slug || item.playbook_slug || 'Scheduled Playbook';
+      const platform = (item.platform || 'WEB').toUpperCase();
+      const when = formatTime(item.run_at || item.scheduled_at || item.scheduled_for || item.time);
+      const st = String(item.status || 'scheduled').toLowerCase();
+      const pillClass = ['completed', 'done', 'success', 'sent'].includes(st)
+        ? 'is-ok'
+        : (['failed', 'error', 'cancelled', 'canceled'].includes(st) ? 'is-err' : 'is-warn');
+      const caption = item.caption || item.params?.caption || item.vars?.caption || item.title || item.params?.title || '';
+      const cancellable = id && !['completed', 'done', 'cancelled', 'canceled'].includes(st);
+      return `
+        <article class="schedule-item">
+          <div class="schedule-item-top">
+            <div class="head-inline">
+              <strong class="list-card-title">${escapeHtml(name)}</strong>
+              <span class="count-pill">${escapeHtml(platform)}</span>
+            </div>
+            <div class="head-inline">
+              <span class="status-pill ${pillClass}">${escapeHtml(st.toUpperCase())}</span>
+              ${cancellable ? `<button class="ghost-btn ghost-btn--sm" type="button" data-cancel-schedule="${escapeHtml(id)}">Cancel</button>` : ''}
+            </div>
+          </div>
+          <div class="schedule-item-meta">Scheduled: ${escapeHtml(when || 'Pending')}${id ? ` · ${escapeHtml(id)}` : ''}</div>
+          ${caption ? `<div class="schedule-item-caption">${escapeHtml(caption)}</div>` : ''}
+        </article>
+      `;
+    }).join('');
+  }
+
+  function defaultScheduleInputValue() {
+    const dt = new Date(Date.now() + 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  }
+
+  async function scheduleSelectedPlaybook() {
+    if (!state.selectedPlaybook) {
+      toast('Select a playbook to schedule');
+      return;
+    }
+    const atInput = $('#pb-schedule-at');
+    const rawWhen = (atInput?.value || '').trim();
+    if (!rawWhen) {
+      toast('Choose a date & time to schedule');
+      atInput?.focus();
+      return;
+    }
+    const parsedDate = new Date(rawWhen);
+    if (Number.isNaN(parsedDate.getTime())) {
+      toast('Invalid schedule date/time');
+      return;
+    }
+
+    const pb = state.selectedPlaybook;
+    const slug = pb.slug;
+    const params = {
+      title: $('#pb-param-title').value.trim(),
+      caption: $('#pb-param-caption').value.trim(),
+      media_path: state.playbookMediaPath || undefined
+    };
+    $$('.pb-extra-input').forEach((inp) => {
+      if (inp.dataset.paramName) params[inp.dataset.paramName] = inp.value.trim();
+    });
+
+    const isoTime = parsedDate.toISOString();
+    const btn = $('#pb-schedule-btn');
+    if (btn) btn.disabled = true;
+    try {
+      await apiJson('/api/social/schedule', {
+        method: 'POST',
+        body: {
+          slug,
+          playbook_slug: slug,
+          playbook_name: pb.name || slug,
+          platform: pb.platform || 'x',
+          run_at: isoTime,
+          scheduled_at: isoTime,
+          scheduled_for: isoTime,
+          params,
+          vars: params,
+          ...params
+        }
+      });
+      toast(`Scheduled "${pb.name || slug}" for ${formatTime(isoTime)}`);
+      await loadScheduledQueue();
+    } catch (err) {
+      toast(`Schedule failed: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function cancelScheduledPost(id) {
+    if (!id) return;
+    try {
+      await apiJson(`/api/social/schedule/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      state.scheduledPosts = state.scheduledPosts.filter((item) => (item.id || item.job_id || item.schedule_id) !== id);
+      renderScheduledQueue();
+      toast('Scheduled post cancelled');
+    } catch (err) {
+      toast(`Cancel failed: ${err.message}`);
     }
   }
 
@@ -1323,6 +1559,8 @@
     $('#pb-platform-badge').textContent = `${(pb.platform || 'SOCIAL').toUpperCase()} · ${slug}`;
     $('#pb-title').textContent = pb.name || slug;
     $('#pb-media-status').textContent = 'No file attached';
+    const schedInput = $('#pb-schedule-at');
+    if (schedInput && !schedInput.value) schedInput.value = defaultScheduleInputValue();
 
     renderStepEditor();
 
@@ -1587,9 +1825,10 @@
       const fleetPill = $('#fleet-online-pill');
       if (fleetPill) fleetPill.textContent = `${onlineCount}/${daemons.length} ONLINE`;
 
-      // zoth-comfy dedicated status (+ live /api/comfy/status probe)
+      // zoth-comfy dedicated status (+ live /api/comfy/status probe) & live host telemetry
       const fallbackComfy = data.zoth_comfy || data.comfy || daemons.find((d) => /comfy/i.test(d.name));
       loadComfyStatus(fallbackComfy);
+      loadSystemTelemetry();
 
       const grid = $('#daemon-grid');
       grid.innerHTML = daemons.length
@@ -1611,6 +1850,153 @@
       $('#mobile-status-dot')?.classList.add('is-err');
       const grid = $('#daemon-grid');
       if (grid) grid.innerHTML = `<div class="empty-inline">Unable to reach /api/system/status (${escapeHtml(err.message)})</div>`;
+    }
+  }
+
+  async function loadSystemTelemetry() {
+    const cpuEl = $('#tel-cpu-temp');
+    const cpuSub = $('#tel-cpu-sub');
+    const ramEl = $('#tel-ram');
+    const ramSub = $('#tel-ram-sub');
+    const nvmeEl = $('#tel-nvme');
+    const nvmeSub = $('#tel-nvme-sub');
+    const gpuEl = $('#tel-gpu');
+    const gpuSub = $('#tel-gpu-sub');
+    if (!cpuEl) return;
+
+    try {
+      const data = await apiJson('/api/system/telemetry');
+      if (!data || typeof data !== 'object') {
+        throw new Error('Telemetry standby');
+      }
+
+      // CPU Temp
+      const rawCpu = data.cpu_temp_c ?? data.cpu?.temp_c ?? data.cpu_temp ?? data.thermal?.cpu_c;
+      if (rawCpu != null && rawCpu !== '') {
+        cpuEl.textContent = typeof rawCpu === 'number' ? `${rawCpu.toFixed(1)}°C` : String(rawCpu);
+        const load = data.load_avg ?? data.cpu?.load_1m ?? data.cpu_percent;
+        cpuSub.textContent = load != null
+          ? (data.cpu_percent != null ? `Load ${data.cpu_percent}%` : `Load ${Array.isArray(load) ? load[0] : load}`)
+          : (data.cpu?.label || 'CPU Package');
+      } else {
+        cpuEl.textContent = '—';
+        cpuSub.textContent = 'Sensor standby';
+      }
+
+      // RAM Used / Total (supports GB or MB fields)
+      const ramObj = data.ram || data.memory || {};
+      const ramUsedGb = data.ram_used_gb ?? ramObj.used_gb ?? (ramObj.used_mb != null ? Number(ramObj.used_mb) / 1024 : null);
+      const ramTotalGb = data.ram_total_gb ?? ramObj.total_gb ?? (ramObj.total_mb != null ? Number(ramObj.total_mb) / 1024 : null);
+      const ramPct = data.ram_percent ?? ramObj.used_pct ?? ramObj.percent;
+      if (ramUsedGb != null && ramTotalGb != null) {
+        ramEl.textContent = `${Number(ramUsedGb).toFixed(1)} / ${Number(ramTotalGb).toFixed(0)} GB`;
+        ramSub.textContent = ramPct != null ? `${Math.round(Number(ramPct))}% utilized` : 'Host memory';
+      } else if (data.ram_summary || data.memory_summary) {
+        ramEl.textContent = String(data.ram_summary || data.memory_summary);
+        ramSub.textContent = 'Host memory';
+      } else {
+        ramEl.textContent = '—';
+        ramSub.textContent = 'Memory standby';
+      }
+
+      // NVMe Free
+      const nvmeFree = data.nvme_free_gb ?? data.disk?.free_gb ?? data.storage?.free_gb ?? data.nvme?.free_gb ?? data.disk_free_gb;
+      const nvmeTotal = data.nvme_total_gb ?? data.disk?.total_gb ?? data.storage?.total_gb ?? data.nvme?.total_gb ?? data.disk_total_gb;
+      const nvmePct = data.nvme_used_percent ?? data.disk?.used_pct ?? data.disk?.used_percent ?? data.storage?.used_percent;
+      if (nvmeFree != null) {
+        nvmeEl.textContent = `${Number(nvmeFree).toFixed(1)} GB`;
+        nvmeSub.textContent = nvmeTotal != null
+          ? `of ${Number(nvmeTotal).toFixed(0)} GB${nvmePct != null ? ` · ${Math.round(Number(nvmePct))}% used` : ''}`
+          : 'Root NVMe free';
+      } else if (data.nvme_summary) {
+        nvmeEl.textContent = String(data.nvme_summary);
+        nvmeSub.textContent = 'Root storage';
+      } else {
+        nvmeEl.textContent = '—';
+        nvmeSub.textContent = 'Storage standby';
+      }
+
+      // Quadro P1000 VRAM / Temp (compact GB + temp in subline to prevent mobile truncation)
+      const gpuObj = data.gpu || data.nvidia || {};
+      const vramUsed = data.gpu_vram_used_mb ?? gpuObj.vram_used_mb ?? gpuObj.memory_used_mb;
+      const vramTotal = data.gpu_vram_total_mb ?? gpuObj.vram_total_mb ?? gpuObj.memory_total_mb;
+      const gpuTemp = data.gpu_temp_c ?? gpuObj.temp_c ?? gpuObj.temperature_c;
+      const gpuName = gpuObj.name || data.gpu_name || 'Quadro P1000';
+      if (vramUsed != null || gpuTemp != null) {
+        if (vramUsed != null && vramTotal != null) {
+          gpuEl.textContent = `${(Number(vramUsed) / 1024).toFixed(1)} / ${(Number(vramTotal) / 1024).toFixed(1)} GB`;
+        } else if (vramUsed != null) {
+          gpuEl.textContent = `${Math.round(Number(vramUsed))} MB`;
+        } else {
+          gpuEl.textContent = `${Math.round(Number(gpuTemp))}°C`;
+        }
+        const tempLabel = gpuTemp != null ? `${Math.round(Number(gpuTemp))}°C` : '';
+        gpuSub.textContent = [tempLabel, gpuName].filter(Boolean).join(' · ');
+      } else if (data.gpu_summary) {
+        gpuEl.textContent = String(data.gpu_summary);
+        gpuSub.textContent = gpuName;
+      } else {
+        gpuEl.textContent = '—';
+        gpuSub.textContent = 'GPU telemetry standby';
+      }
+    } catch {
+      cpuEl.textContent = '—';
+      cpuSub.textContent = 'Telemetry standby';
+      ramEl.textContent = '—';
+      ramSub.textContent = 'Telemetry standby';
+      nvmeEl.textContent = '—';
+      nvmeSub.textContent = 'Telemetry standby';
+      gpuEl.textContent = '—';
+      gpuSub.textContent = 'Telemetry standby';
+    }
+  }
+
+  async function executeHostAction(actionId) {
+    const pill = $('#host-action-pill');
+    const out = $('#host-action-result');
+    const buttons = $$('.host-action-btn');
+    const confirmBar = $('#host-action-confirm');
+
+    confirmBar?.classList.add('is-hidden');
+    state.pendingHostAction = null;
+    buttons.forEach((b) => { b.disabled = true; });
+    if (pill) {
+      pill.textContent = 'RUNNING';
+      pill.className = 'status-pill is-warn';
+    }
+    if (out) {
+      out.className = 'inline-result';
+      out.textContent = `Executing ${actionId.replace(/_/g, ' ')}…`;
+    }
+
+    try {
+      const res = await apiJson('/api/system/action', {
+        method: 'POST',
+        body: { action: actionId, target: actionId }
+      });
+      if (pill) {
+        pill.textContent = 'OK';
+        pill.className = 'status-pill is-ok';
+      }
+      const msg = res?.message || res?.summary || res?.detail || `Action "${actionId}" completed.`;
+      if (out) {
+        out.className = 'inline-result is-ok';
+        out.textContent = `✓ ${msg}`;
+      }
+      toast(msg);
+      setTimeout(loadSystemStatus, 1200);
+    } catch (err) {
+      if (pill) {
+        pill.textContent = 'ERROR';
+        pill.className = 'status-pill is-err';
+      }
+      if (out) {
+        out.className = 'inline-result is-err';
+        out.textContent = `Action failed: ${err.message}`;
+      }
+      toast(`Host action failed: ${err.message}`);
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
     }
   }
 
@@ -1996,6 +2382,7 @@
       toast('Detached from previous session');
     });
 
+    $('#export-chat-btn')?.addEventListener('click', exportChatMarkdown);
     $('#new-chat-btn')?.addEventListener('click', clearChatHistory);
 
     // Code block 1-tap copy delegation (Chat + Convos)
@@ -2038,10 +2425,10 @@
       renderAttachmentsBar();
     });
 
-    // Chat form submit + Enter to send
+    // Chat form submit + Enter / Ctrl+Enter / Cmd+Enter to send
     const chatInput = $('#chat-input');
     chatInput?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.key === 'Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         $('#chat-form')?.requestSubmit();
       }
@@ -2049,6 +2436,25 @@
     chatInput?.addEventListener('input', () => {
       chatInput.style.height = 'auto';
       chatInput.style.height = `${Math.min(chatInput.scrollHeight, 150)}px`;
+    });
+
+    // Global Cmd+K / Ctrl+K quick focus on active tab's primary input
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const targetMap = {
+          chat: '#chat-input',
+          convos: '#convo-search',
+          social: '#x-direct-text',
+          cove: '#cove-search-input',
+          system: '#comfy-prompt-input'
+        };
+        const el = $(targetMap[state.tab] || '#chat-input');
+        if (el) {
+          el.focus();
+          if (typeof el.select === 'function' && el.tagName === 'INPUT') el.select();
+        }
+      }
     });
 
     $('#chat-form')?.addEventListener('submit', (e) => {
@@ -2140,6 +2546,12 @@
 
     $('#pb-run-btn')?.addEventListener('click', runSelectedPlaybook);
     $('#pb-save-btn')?.addEventListener('click', saveSelectedPlaybook);
+    $('#pb-schedule-btn')?.addEventListener('click', scheduleSelectedPlaybook);
+
+    $('#social-schedule-list')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cancel-schedule]');
+      if (btn) cancelScheduledPost(btn.dataset.cancelSchedule);
+    });
 
     // Visual Playbook Step Editor interactions
     $('#pb-add-step-btn')?.addEventListener('click', () => {
@@ -2217,6 +2629,13 @@
       if (btn) btn.textContent = e.target.checked ? 'Preview Dry-Run' : 'Post to X Live';
     });
 
+    $('#x-direct-text')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        $('#x-direct-form')?.requestSubmit();
+      }
+    });
+
     $('#x-direct-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       submitDirectXPost();
@@ -2257,6 +2676,30 @@
       e.preventDefault();
       submitComfyRender();
     });
+
+    // 1-Tap Host Controls & Retire Grok Bot confirm prompt
+    $('#host-controls-grid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-host-action]');
+      if (!btn) return;
+      const actionId = btn.dataset.hostAction;
+      if (btn.dataset.confirmRequired === 'true') {
+        state.pendingHostAction = actionId;
+        $('#host-action-confirm')?.classList.remove('is-hidden');
+        return;
+      }
+      executeHostAction(actionId);
+    });
+
+    $('#host-confirm-yes')?.addEventListener('click', () => {
+      if (state.pendingHostAction) {
+        executeHostAction(state.pendingHostAction);
+      }
+    });
+
+    $('#host-confirm-no')?.addEventListener('click', () => {
+      state.pendingHostAction = null;
+      $('#host-action-confirm')?.classList.add('is-hidden');
+    });
   }
 
   function registerServiceWorker() {
@@ -2272,6 +2715,7 @@
     setEngine(state.engine || 'hermes');
     renderChatFeed();
     renderQrCode('#tailscale-qr', state.tailscaleUrl);
+    applyShareSheetParams();
     loadModels();
     loadSystemStatus();
     registerServiceWorker();

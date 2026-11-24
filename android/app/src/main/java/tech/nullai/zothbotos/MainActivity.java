@@ -68,7 +68,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_AUTH_TOKEN = "auth_token";
     private static final String DEFAULT_SERVER_URL = "https://zothos.tailb0828c.ts.net:8190";
-    private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/1.2.0";
+    private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/1.3.0";
 
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
@@ -206,8 +206,45 @@ public class MainActivity extends AppCompatActivity {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
-            loadConfiguredServer();
+            String shareUrl = buildShareTargetUrl(getIntent());
+            if (shareUrl != null) {
+                loadUrlWithAuth(shareUrl);
+            } else {
+                loadConfiguredServer();
+            }
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String shareUrl = buildShareTargetUrl(intent);
+        if (shareUrl != null) {
+            loadUrlWithAuth(shareUrl);
+        }
+    }
+
+    @Nullable
+    private String buildShareTargetUrl(@Nullable Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
+            return null;
+        }
+        String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+        String sharedTitle = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        if (sharedText == null) {
+            sharedText = "";
+        }
+        if (sharedTitle == null) {
+            sharedTitle = "";
+        }
+        return Uri.parse(getServerUrl())
+                .buildUpon()
+                .appendQueryParameter("share_text", sharedText)
+                .appendQueryParameter("share_title", sharedTitle)
+                .appendQueryParameter("tab", "chat")
+                .build()
+                .toString();
     }
 
     private void initNetworkCallback() {
@@ -633,7 +670,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadConfiguredServer() {
-        String url = getServerUrl();
+        loadUrlWithAuth(getServerUrl());
+    }
+
+    private void loadUrlWithAuth(String url) {
         if (!isNetworkAvailable()) {
             hasLoadError = true;
             showOfflineOverlay("Device is offline");

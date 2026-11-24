@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.2.0</div>
+          <div class="brand-sub">DECK · v1.3.0</div>
         </div>
       </div>
 
@@ -134,6 +134,7 @@
                   <button class="badge-close" type="button" id="clear-session-btn" aria-label="Start new session" title="Start new session">×</button>
                 </div>
 
+                <button class="ghost-btn ghost-btn--sm" type="button" id="export-chat-btn" title="Export chat history as Markdown">Export .md</button>
                 <button class="ghost-btn ghost-btn--sm" type="button" id="new-chat-btn" title="Clear saved chat history">Clear Chat</button>
               </div>
             </div>
@@ -147,7 +148,7 @@
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
                   <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
                   <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.2.0.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.3.0.">Draft X Thread</button>
                   <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
@@ -331,8 +332,13 @@
                     <div class="eyebrow" id="pb-platform-badge">PLAYBOOK</div>
                     <h2 class="detail-title" id="pb-title">Playbook Name</h2>
                   </div>
-                  <div class="header-actions">
+                  <div class="header-actions pb-header-actions">
                     <button class="ghost-btn ghost-btn--sm" type="button" id="pb-save-btn">Save Playbook</button>
+                    <div class="schedule-inline">
+                      <label class="sr-only" for="pb-schedule-at">Schedule for Later</label>
+                      <input type="datetime-local" id="pb-schedule-at" class="text-input text-input--sm schedule-datetime-input" aria-label="Schedule for Later" title="Schedule for Later">
+                      <button class="ghost-btn ghost-btn--sm" type="button" id="pb-schedule-btn">⏱ Schedule Playbook</button>
+                    </div>
                     <button class="btn-primary" type="button" id="pb-run-btn">▶ Run Playbook</button>
                   </div>
                 </div>
@@ -393,6 +399,20 @@
               </div>
             </div>
           </div>
+
+          <!-- Scheduled Queue -->
+          <section class="card scheduled-queue-card" id="scheduled-queue-card" aria-label="Scheduled Social Playbooks Queue">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow">SCHEDULED QUEUE</span>
+                <h2 class="card-title">Upcoming Automated Posts</h2>
+              </div>
+              <span class="count-pill" id="social-schedule-count">0</span>
+            </div>
+            <div class="schedule-queue-list" id="social-schedule-list">
+              <div class="empty-inline">No upcoming scheduled posts. Pick a playbook and set a time to queue one.</div>
+            </div>
+          </section>
 
           <!-- Recent Runs History -->
           <section class="card runs-history-card" aria-label="Recent Social Playbook Runs">
@@ -477,6 +497,30 @@
 
           <div class="inline-result is-hidden" id="sync-vault-status" role="status"></div>
 
+          <!-- Live Host Telemetry Strip -->
+          <section class="telemetry-strip" id="host-telemetry-strip" aria-label="Live Host Telemetry">
+            <div class="stat-card telemetry-card">
+              <div class="eyebrow">CPU TEMP</div>
+              <div class="stat-value" id="tel-cpu-temp">—</div>
+              <div class="telemetry-sub" id="tel-cpu-sub">Polling sensors…</div>
+            </div>
+            <div class="stat-card telemetry-card">
+              <div class="eyebrow">RAM USED / TOTAL</div>
+              <div class="stat-value" id="tel-ram">—</div>
+              <div class="telemetry-sub" id="tel-ram-sub">Host memory</div>
+            </div>
+            <div class="stat-card telemetry-card">
+              <div class="eyebrow">NVME FREE</div>
+              <div class="stat-value" id="tel-nvme">—</div>
+              <div class="telemetry-sub" id="tel-nvme-sub">Root storage</div>
+            </div>
+            <div class="stat-card telemetry-card">
+              <div class="eyebrow">QUADRO P1000</div>
+              <div class="stat-value" id="tel-gpu">—</div>
+              <div class="telemetry-sub" id="tel-gpu-sub">VRAM &amp; thermal</div>
+            </div>
+          </section>
+
           <div class="system-grid">
             <!-- Phone Pairing & Android APK Card -->
             <section class="card pairing-card" aria-label="Tailscale Phone Pairing and Android APK">
@@ -498,7 +542,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.2.0.apk" download="zoth-bot-os-v1.2.0.apk">Download Android APK v1.2.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.3.0.apk" download="zoth-bot-os-v1.3.0.apk">Download Android APK v1.3.0</a>
                   </div>
                 </div>
               </div>
@@ -539,6 +583,31 @@
                 </div>
                 <div class="inline-result is-hidden" id="comfy-render-result" role="status"></div>
               </form>
+            </section>
+
+            <!-- 1-Tap Host Controls -->
+            <section class="card host-controls-card fleet-card--full" aria-label="1-Tap Host Controls">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">1-TAP HOST CONTROLS</span>
+                  <h2 class="card-title">Service Lifecycle &amp; Fleet Actions</h2>
+                </div>
+                <span class="status-pill" id="host-action-pill">READY</span>
+              </div>
+              <div class="host-controls-grid" id="host-controls-grid">
+                <button class="ghost-btn host-action-btn" type="button" data-host-action="restart-bolt">↻ Restart Bolt</button>
+                <button class="ghost-btn host-action-btn" type="button" data-host-action="restart-orchestrator">↻ Restart Orchestrator</button>
+                <button class="ghost-btn host-action-btn" type="button" data-host-action="restart-studio">↻ Restart Studio</button>
+                <button class="btn-danger host-action-btn" type="button" data-host-action="stop-grok-bot" data-confirm-required="true">■ Retire Grok Bot</button>
+              </div>
+              <div class="confirm-bar is-hidden" id="host-action-confirm" role="alertdialog" aria-label="Confirm retiring Grok Bot">
+                <span class="confirm-copy">Retire and stop <strong>Grok Bot</strong> on this host?</span>
+                <div class="confirm-actions">
+                  <button class="btn-danger ghost-btn--sm" type="button" id="host-confirm-yes">Confirm Retire</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="host-confirm-no">Cancel</button>
+                </div>
+              </div>
+              <div class="inline-result is-hidden" id="host-action-result" role="status"></div>
             </section>
 
             <!-- Live Daemon Fleet -->

@@ -1476,6 +1476,71 @@ textarea.text-input {
   font-size: 13px;
 }
 
+/* Recent Runs History & Scheduled Queue */
+.pb-header-actions {
+  justify-content: flex-end;
+}
+
+.schedule-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.schedule-datetime-input {
+  width: auto;
+  min-width: 175px;
+  max-width: 215px;
+  min-height: 36px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  color-scheme: dark;
+}
+
+[data-theme="light"] .schedule-datetime-input {
+  color-scheme: light;
+}
+
+.schedule-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.schedule-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-neutral);
+}
+
+.schedule-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.schedule-item-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.schedule-item-caption {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Recent Runs History */
 .runs-history-list {
   display: flex;
@@ -1652,6 +1717,68 @@ textarea.text-input {
 /* ==========================================================================
    05 · SYSTEM & PHONE PAIRING
    ========================================================================== */
+
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.telemetry-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.telemetry-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.host-action-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err);
+}
+
+.confirm-copy {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.host-controls-card .inline-result {
+  margin-top: 12px;
+}
 
 .system-grid {
   display: grid;
@@ -1840,7 +1967,17 @@ textarea.text-input {
    Tablet & Desktop Breakpoints (>= 768px & >= 1024px)
    ========================================================================== */
 
+@media (min-width: 520px) {
+  .host-controls-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (min-width: 768px) {
+  .telemetry-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
   .platform-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -2070,6 +2207,10 @@ textarea.text-input {
 
   .fleet-card--full {
     grid-column: 1 / -1;
+  }
+
+  .host-controls-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .toast-region {

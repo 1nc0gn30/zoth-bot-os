@@ -20,6 +20,7 @@ import base64
 import concurrent.futures
 import email.parser
 import email.policy
+import fnmatch
 import hmac
 import json
 import mimetypes
@@ -38,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.1.0"
+VERSION = "1.3.0"
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -182,10 +183,340 @@ def _build_system_status() -> dict[str, Any]:
         },
         "modules": {
             "social_engine": _load_optional_module("social_engine") is not None,
+            "social_scheduler": _load_optional_module("social_scheduler") is not None,
             "cove_bridge": _load_optional_module("cove_bridge") is not None,
         },
         "timestamp": time.time(),
     }
+
+
+def _read_ram_telemetry() -> dict[str, Any]:
+    mem_total_kb = 0
+    mem_avail_kb = 0
+    mem_free_kb = 0
+    buffers_kb = 0
+    cached_kb = 0
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 2:
+                    continue
+                key = parts[0].rstrip(":")
+                try:
+                    val = int(parts[1])
+                except ValueError:
+                    continue
+                if key == "MemTotal":
+                    mem_total_kb = val
+                elif key == "MemAvailable":
+                    mem_avail_kb = val
+                elif key == "MemFree":
+                    mem_free_kb = val
+                elif key == "Buffers":
+                    buffers_kb = val
+                elif key == "Cached":
+                    cached_kb = val
+    except OSError:
+        return {"available": False, "total_mb": 0, "used_mb": 0, "available_mb": 0, "used_pct": 0.0}
+
+    if mem_avail_kb <= 0 and mem_total_kb > 0:
+        mem_avail_kb = mem_free_kb + buffers_kb + cached_kb
+    used_kb = max(0, mem_total_kb - mem_avail_kb)
+    total_mb = round(mem_total_kb / 1024.0, 1)
+    used_mb = round(used_kb / 1024.0, 1)
+    avail_mb = round(mem_avail_kb / 1024.0, 1)
+    used_pct = round((used_kb / mem_total_kb) * 100.0, 1) if mem_total_kb > 0 else 0.0
+    return {
+        "available": mem_total_kb > 0,
+        "total_mb": total_mb,
+        "used_mb": used_mb,
+        "available_mb": avail_mb,
+        "used_pct": used_pct,
+    }
+
+
+def _read_disk_telemetry() -> dict[str, Any]:
+    try:
+        du = shutil.disk_usage("/")
+        gb = 1024.0 ** 3
+        total_gb = round(du.total / gb, 2)
+        used_gb = round(du.used / gb, 2)
+        free_gb = round(du.free / gb, 2)
+        used_pct = round((du.used / du.total) * 100.0, 1) if du.total > 0 else 0.0
+        return {
+            "available": True,
+            "mount": "/",
+            "total_gb": total_gb,
+            "used_gb": used_gb,
+            "free_gb": free_gb,
+            "used_pct": used_pct,
+        }
+    except OSError as exc:
+        return {"available": False, "mount": "/", "error": str(exc)}
+
+
+def _read_cpu_temp_telemetry() -> dict[str, Any]:
+    zones: list[dict[str, Any]] = []
+    preferred: list[float] = []
+    all_temps: list[float] = []
+    thermal_root = Path("/sys/class/thermal")
+    if thermal_root.is_dir():
+        for zone_dir in sorted(thermal_root.glob("thermal_zone*")):
+            temp_file = zone_dir / "temp"
+            if not temp_file.is_file():
+                continue
+            try:
+                raw_val = int(temp_file.read_text(encoding="utf-8", errors="replace").strip())
+            except (OSError, ValueError):
+                continue
+            temp_c = round(raw_val / 1000.0 if abs(raw_val) > 200 else float(raw_val), 1)
+            if not (0.0 < temp_c < 140.0):
+                continue
+            zone_type = ""
+            type_file = zone_dir / "type"
+            if type_file.is_file():
+                try:
+                    zone_type = type_file.read_text(encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    zone_type = ""
+            zones.append({"zone": zone_dir.name, "type": zone_type, "temp_c": temp_c})
+            all_temps.append(temp_c)
+            if any(k in zone_type.lower() for k in ("x86_pkg", "k10temp", "coretemp", "cpu", "tctl", "tdie")):
+                preferred.append(temp_c)
+
+    primary_c = max(preferred) if preferred else (max(all_temps) if all_temps else None)
+    return {
+        "available": primary_c is not None,
+        "temp_c": primary_c,
+        "zones": zones[:8],
+    }
+
+
+def _parse_numeric_token(raw: str) -> float | None:
+    m = re.search(r"-?\d+(?:\.\d+)?", (raw or "").strip())
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return None
+
+
+def _read_gpu_telemetry() -> dict[str, Any]:
+    nvsmi = shutil.which("nvidia-smi")
+    if not nvsmi:
+        return {"available": False, "reason": "nvidia-smi not found"}
+    cmd = [
+        nvsmi,
+        "--query-gpu=name,memory.used,memory.total,temperature.gpu",
+        "--format=csv,noheader",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=2.0, check=False)
+        if proc.returncode != 0:
+            return {"available": False, "reason": (proc.stderr or "nvidia-smi failed").strip()}
+        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        if not lines:
+            return {"available": False, "reason": "no GPU reported"}
+        gpus: list[dict[str, Any]] = []
+        for line in lines:
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) < 4:
+                continue
+            name = parts[0]
+            vram_used_mb = _parse_numeric_token(parts[1])
+            vram_total_mb = _parse_numeric_token(parts[2])
+            temp_c = _parse_numeric_token(parts[3])
+            vram_pct = (
+                round((vram_used_mb / vram_total_mb) * 100.0, 1)
+                if vram_used_mb is not None and vram_total_mb and vram_total_mb > 0
+                else None
+            )
+            gpus.append(
+                {
+                    "name": name,
+                    "vram_used_mb": vram_used_mb,
+                    "vram_total_mb": vram_total_mb,
+                    "vram_used_pct": vram_pct,
+                    "temp_c": temp_c,
+                }
+            )
+        if not gpus:
+            return {"available": False, "reason": "unparseable nvidia-smi output"}
+        primary = gpus[0]
+        return {
+            "available": True,
+            **primary,
+            "gpus": gpus,
+        }
+    except subprocess.TimeoutExpired:
+        return {"available": False, "reason": "nvidia-smi timeout"}
+    except Exception as exc:
+        return {"available": False, "reason": str(exc)}
+
+
+def _build_system_telemetry() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "service": "zoth-bot-os",
+        "version": VERSION,
+        "ram": _read_ram_telemetry(),
+        "disk": _read_disk_telemetry(),
+        "cpu": _read_cpu_temp_telemetry(),
+        "gpu": _read_gpu_telemetry(),
+        "timestamp": time.time(),
+    }
+
+
+ALLOWED_SYSTEM_ACTIONS: tuple[str, ...] = (
+    "sync-vault",
+    "restart-bolt",
+    "restart-orchestrator",
+    "restart-studio",
+    "stop-grok-bot",
+)
+
+
+def _execute_allowlisted_action(action: str) -> tuple[int, dict[str, Any]]:
+    clean = (action or "").strip()
+    if clean not in ALLOWED_SYSTEM_ACTIONS:
+        return (
+            int(HTTPStatus.BAD_REQUEST),
+            {
+                "ok": False,
+                "error": "unknown_action",
+                "action": clean,
+                "allowed_actions": list(ALLOWED_SYSTEM_ACTIONS),
+                "message": f"Action '{clean}' is not allowlisted",
+            },
+        )
+
+    t0 = time.monotonic()
+
+    if clean == "stop-grok-bot":
+        try:
+            list_proc = subprocess.run(
+                [
+                    "systemctl",
+                    "--user",
+                    "list-units",
+                    "--type=service,scope",
+                    "--state=active",
+                    "--no-legend",
+                    "--plain",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=8.0,
+                check=False,
+            )
+            matched_units: list[str] = []
+            for line in (list_proc.stdout or "").splitlines():
+                parts = line.split()
+                if not parts:
+                    continue
+                unit = parts[0].strip()
+                low = unit.lower()
+                if fnmatch.fnmatch(low, "app-zoth*grok*") or fnmatch.fnmatch(low, "app-grok*"):
+                    matched_units.append(unit)
+
+            stopped: list[str] = []
+            errors: list[str] = []
+            for unit in matched_units:
+                stop_proc = subprocess.run(
+                    ["systemctl", "--user", "stop", unit],
+                    capture_output=True,
+                    text=True,
+                    timeout=10.0,
+                    check=False,
+                )
+                if stop_proc.returncode == 0:
+                    stopped.append(unit)
+                else:
+                    errors.append(f"{unit}: {(stop_proc.stderr or stop_proc.stdout or '').strip()}")
+
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            ok = len(errors) == 0
+            return (
+                int(HTTPStatus.OK if ok else HTTPStatus.INTERNAL_SERVER_ERROR),
+                {
+                    "ok": ok,
+                    "action": clean,
+                    "matched": matched_units,
+                    "stopped": stopped,
+                    "errors": errors,
+                    "duration_ms": duration_ms,
+                    "message": (
+                        f"Stopped {len(stopped)} grok-bot unit(s)"
+                        if stopped
+                        else "No active grok-bot user units found"
+                    ),
+                    "timestamp": time.time(),
+                },
+            )
+        except Exception as exc:
+            return (
+                int(HTTPStatus.INTERNAL_SERVER_ERROR),
+                {"ok": False, "action": clean, "error": "action_failed", "detail": str(exc)},
+            )
+
+    if clean == "sync-vault":
+        vault_bin = shutil.which("zoth-memory-vault") or (
+            "/home/zoth/.local/bin/zoth-memory-vault"
+            if Path("/home/zoth/.local/bin/zoth-memory-vault").exists()
+            else ""
+        )
+        if not vault_bin:
+            return (
+                int(HTTPStatus.SERVICE_UNAVAILABLE),
+                {
+                    "ok": False,
+                    "action": clean,
+                    "error": "vault_cli_not_found",
+                    "message": "zoth-memory-vault CLI not found in PATH",
+                },
+            )
+        cmd = [vault_bin, "sync-recent"]
+        timeout = 45.0
+    elif clean == "restart-bolt":
+        cmd = ["systemctl", "--user", "restart", "zoth-bolt.service"]
+        timeout = 20.0
+    elif clean == "restart-orchestrator":
+        cmd = ["systemctl", "--user", "restart", "zoth-orchestrator.service"]
+        timeout = 20.0
+    else:  # restart-studio
+        cmd = ["systemctl", "--user", "restart", "zoth-studio.service"]
+        timeout = 20.0
+
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        stdout_clean = (proc.stdout or "").strip()
+        stderr_clean = (proc.stderr or "").strip()
+        ok = proc.returncode == 0
+        return (
+            int(HTTPStatus.OK if ok else HTTPStatus.INTERNAL_SERVER_ERROR),
+            {
+                "ok": ok,
+                "action": clean,
+                "returncode": proc.returncode,
+                "duration_ms": duration_ms,
+                "stdout": stdout_clean,
+                "stderr": stderr_clean,
+                "timestamp": time.time(),
+            },
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            int(HTTPStatus.GATEWAY_TIMEOUT),
+            {"ok": False, "action": clean, "error": "action_timeout", "timeout_sec": timeout},
+        )
+    except Exception as exc:
+        return (
+            int(HTTPStatus.INTERNAL_SERVER_ERROR),
+            {"ok": False, "action": clean, "error": "action_failed", "detail": str(exc)},
+        )
 
 
 class ZothBotHandler(BaseHTTPRequestHandler):
@@ -393,7 +724,9 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
         try:
             # Support exact sibling module dispatchers plus generic fallbacks
-            if hasattr(mod, "handle_social_api"):
+            if hasattr(mod, "handle_schedule_api"):
+                result = mod.handle_schedule_api(method=method, path=parsed.path, body=body_json)
+            elif hasattr(mod, "handle_social_api"):
                 result = mod.handle_social_api(method=method, path=parsed.path, body=body_json)
             elif hasattr(mod, "handle_cove_api"):
                 result = mod.handle_cove_api(method=method, path=parsed.path, query_params=query_dict, body=body_json)
@@ -812,6 +1145,10 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._send_json(_build_system_status())
             return
 
+        if path == "/api/system/telemetry":
+            self._send_json(_build_system_telemetry())
+            return
+
         if path == "/api/comfy/status":
             self._handle_comfy_status()
             return
@@ -833,6 +1170,9 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             return
 
         # Optional delegated engines
+        if path == "/api/social/schedule" or path.startswith("/api/social/schedule/"):
+            self._delegate_module("social_scheduler", "GET", parsed)
+            return
         if path == "/api/social" or path.startswith("/api/social/"):
             self._delegate_module("social_engine", "GET", parsed)
             return
@@ -956,13 +1296,25 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         if path == "/api/system/sync-vault":
             self._handle_sync_vault()
             return
+        if path == "/api/system/action":
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            code, payload = _execute_allowlisted_action(str(body.get("action") or ""))
+            self._send_json(payload, code)
+            return
         if path == "/api/comfy/render":
             self._handle_comfy_render()
             return
 
-        # Direct X Connector proxy (must precede generic /api/social/* delegate)
+        # Direct X Connector proxy & Playbook Scheduler (must precede generic /api/social/* delegate)
         if path == "/api/social/x-direct":
             self._handle_social_x_direct()
+            return
+        if path == "/api/social/schedule" or path.startswith("/api/social/schedule/"):
+            self._delegate_module("social_scheduler", "POST", parsed)
             return
 
         # Chronicle Vault proxy POST
@@ -985,6 +1337,9 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if not self._check_auth(parsed):
             return
+        if parsed.path == "/api/social/schedule" or parsed.path.startswith("/api/social/schedule/"):
+            self._delegate_module("social_scheduler", "DELETE", parsed)
+            return
         if parsed.path.startswith("/api/social/"):
             self._delegate_module("social_engine", "DELETE", parsed)
             return
@@ -1002,14 +1357,19 @@ def ensure_dirs() -> None:
 
 def run_server(host: str = "127.0.0.1", port: int = 8190) -> None:
     ensure_dirs()
+    sched_mod = _load_optional_module("social_scheduler")
+    if sched_mod is not None and hasattr(sched_mod, "start_scheduler"):
+        sched_mod.start_scheduler()
     server = ThreadingHTTPServer((host, port), ZothBotHandler)
     server.daemon_threads = True
-    print(f"Zoth Bot OS listening on http://{host}:{port} (Tailscale: {TAILSCALE_URL})", flush=True)
+    print(f"Zoth Bot OS v{VERSION} listening on http://{host}:{port} (Tailscale: {TAILSCALE_URL})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if sched_mod is not None and hasattr(sched_mod, "stop_scheduler"):
+            sched_mod.stop_scheduler()
         server.server_close()
 
 

@@ -258,10 +258,11 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.1.0"
+    assert data["version"] == "1.3.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
+    assert data["modules"]["social_scheduler"] is True
     assert data["modules"]["cove_bridge"] is True
     assert "zoth_comfy" in data
 
@@ -334,3 +335,116 @@ def test_social_x_direct_defaults_to_dry_run(live_server: str) -> None:
     assert status in (400, 502)
     assert isinstance(data, dict)
     assert data.get("dry_run") is True
+
+
+def test_social_schedule_crud_isolated(
+    live_server: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import social_scheduler
+
+    isolated_file = tmp_path / "scheduled_jobs.json"
+    monkeypatch.setattr(social_scheduler, "SCHEDULE_FILE", isolated_file)
+
+    # 1. Initially empty
+    st0, d0 = _http_json(live_server, "/api/social/schedule")
+    assert st0 == 200
+    assert d0["ok"] is True
+    assert d0["count"] == 0
+    assert d0["jobs"] == []
+
+    # 2. Create scheduled playbook job
+    st1, d1 = _http_json(
+        live_server,
+        "/api/social/schedule",
+        method="POST",
+        body={
+            "slug": "x-post-launch",
+            "platform": "x",
+            "run_at_iso": "2099-01-01T12:00:00Z",
+            "vars": {"caption": "Scheduled test drop"},
+            "mode": "playbook",
+        },
+    )
+    assert st1 == 201
+    assert d1["ok"] is True
+    job_id = d1["id"]
+    assert job_id.startswith("sched_")
+    assert d1["job"]["status"] == "scheduled"
+    assert d1["job"]["slug"] == "x-post-launch"
+    assert d1["job"]["mode"] == "playbook"
+    assert isolated_file.is_file()
+
+    # 3. Validation error for invalid mode
+    st_bad, d_bad = _http_json(
+        live_server,
+        "/api/social/schedule",
+        method="POST",
+        body={"slug": "x", "run_at_iso": "2099-01-01T12:00:00Z", "mode": "shell"},
+    )
+    assert st_bad == 400
+    assert d_bad["ok"] is False
+
+    # 4. List shows created job
+    st2, d2 = _http_json(live_server, "/api/social/schedule")
+    assert st2 == 200
+    assert d2["count"] == 1
+    assert d2["jobs"][0]["id"] == job_id
+
+    # 5. Cancel via DELETE
+    st3, d3 = _http_json(live_server, f"/api/social/schedule/{job_id}", method="DELETE")
+    assert st3 == 200
+    assert d3["ok"] is True
+    assert d3["status"] == "cancelled"
+    assert d3["job"]["status"] == "cancelled"
+
+    # 6. Deleting missing id -> 404
+    st4, d4 = _http_json(live_server, "/api/social/schedule/sched_does_not_exist", method="DELETE")
+    assert st4 == 404
+    assert d4["ok"] is False
+
+
+def test_system_telemetry_endpoint(live_server: str) -> None:
+    status, data = _http_json(live_server, "/api/system/telemetry")
+    assert status == 200
+    assert data["ok"] is True
+    assert data["version"] == "1.3.0"
+    assert isinstance(data.get("ram"), dict)
+    assert data["ram"]["available"] is True
+    assert data["ram"]["total_mb"] > 0
+    assert isinstance(data.get("disk"), dict)
+    assert data["disk"]["available"] is True
+    assert data["disk"]["total_gb"] > 0
+    assert isinstance(data.get("cpu"), dict)
+    assert "available" in data["cpu"]
+    assert isinstance(data.get("gpu"), dict)
+    assert "available" in data["gpu"]
+
+
+def test_system_action_rejects_unknown(live_server: str) -> None:
+    st1, d1 = _http_json(
+        live_server,
+        "/api/system/action",
+        method="POST",
+        body={"action": "rm -rf /"},
+    )
+    assert st1 == 400
+    assert d1["ok"] is False
+    assert d1["error"] == "unknown_action"
+    assert set(d1["allowed_actions"]) == {
+        "sync-vault",
+        "restart-bolt",
+        "restart-orchestrator",
+        "restart-studio",
+        "stop-grok-bot",
+    }
+
+    st2, d2 = _http_json(
+        live_server,
+        "/api/system/action",
+        method="POST",
+        body={},
+    )
+    assert st2 == 400
+    assert d2["ok"] is False
