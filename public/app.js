@@ -884,8 +884,10 @@
       const data = await apiJson(`/api/convos/${encodeURIComponent(id)}`);
       const convo = data.convo || data.session || data;
       const messages = data.messages || convo.messages || data.turns || [];
-      const family = (convo.family || convo.engine || 'hermes').toLowerCase();
-      state.selectedConvo = { id, family, title: convo.title || id, session_id: convo.session_id || id };
+      const listMatch = state.convos.find((c) => (c.id || c.session_id || c.conversation_id) === id);
+      const inferredFamily = String(id).startsWith('agy:') ? 'agy' : (String(id).startsWith('cove:') ? 'cove' : 'hermes');
+      const family = (convo.family || convo.engine || listMatch?.family || listMatch?.engine || inferredFamily).toLowerCase();
+      state.selectedConvo = { id, family, title: convo.title || listMatch?.title || id, session_id: convo.session_id || id };
 
       $('#convo-detail-meta').textContent = `${family.toUpperCase()} · ${state.selectedConvo.session_id}`;
       $('#convo-detail-title').textContent = state.selectedConvo.title;
@@ -989,8 +991,24 @@
 
   function renderXConnectorStatus() {
     const pill = $('#x-connector-pill');
-    if (!pill) return;
+    const datalist = $('#x-connected-handles');
+    const accountEl = $('#x-direct-account');
     const xc = state.xConnector;
+
+    if (datalist && Array.isArray(xc?.connected_accounts)) {
+      datalist.innerHTML = xc.connected_accounts
+        .map((a) => (typeof a === 'string' ? a : a?.handle))
+        .filter(Boolean)
+        .map((h) => `<option value="@${escapeHtml(String(h).replace(/^@/, ''))}"></option>`)
+        .join('');
+      if (accountEl && !accountEl.value.trim() && xc.connected_accounts.length) {
+        const first = xc.connected_accounts[0];
+        const firstHandle = typeof first === 'string' ? first : first?.handle;
+        if (firstHandle) accountEl.value = `@${String(firstHandle).replace(/^@/, '')}`;
+      }
+    }
+
+    if (!pill) return;
     if (!xc) {
       pill.textContent = 'STANDBY';
       pill.className = 'status-pill is-warn';
@@ -1254,7 +1272,10 @@
     }
 
     const dryRun = Boolean(dryRunEl?.checked);
-    const account = (accountEl?.value || '').trim();
+    const defaultConnected = state.xConnector?.connected_accounts?.[0];
+    const fallbackHandle = typeof defaultConnected === 'string' ? defaultConnected : (defaultConnected?.handle || '');
+    const rawHandle = (accountEl?.value || '').trim() || fallbackHandle;
+    const handle = rawHandle.replace(/^@/, '').trim();
     if (btn) btn.disabled = true;
     if (resultEl) {
       resultEl.className = 'inline-result';
@@ -1266,7 +1287,8 @@
         method: 'POST',
         body: {
           text,
-          account: account || undefined,
+          handle: handle || undefined,
+          account: handle || undefined,
           dry_run: dryRun
         }
       });
@@ -1609,16 +1631,31 @@
       const isUp = Boolean(comfy.online || comfy.available || comfy.ok || comfy.status === 'online' || comfy.status === 'running' || comfy.status === 'ready');
       comfyPill.textContent = isUp ? 'ONLINE' : 'OFFLINE';
       comfyPill.className = `status-pill ${isUp ? 'is-ok' : 'is-warn'}`;
-      comfyDetail.textContent = comfy.detail || comfy.message || comfy.url || (comfy.port ? `Port :${comfy.port}` : (isUp ? 'Comfy Cloud Asset Foundry ready' : 'Comfy bridge offline'));
+      const defaultMsg = isUp
+        ? (comfy.configured ? 'Comfy Cloud Asset Foundry ready (API key active)' : 'Comfy Cloud ready (Dry-Run mode; set COMFY_API_KEY for live renders)')
+        : 'Comfy bridge offline';
+      comfyDetail.textContent = comfy.detail || comfy.message || defaultMsg;
 
-      const presets = Array.isArray(comfy.presets) ? comfy.presets : [];
-      if (presets.length && presetSel) {
+      let presetItems = [];
+      if (Array.isArray(comfy.presets)) {
+        presetItems = comfy.presets.map((p) => ({
+          val: typeof p === 'string' ? p : (p.id || p.slug || p.name),
+          label: typeof p === 'string' ? p : (p.label || p.name || p.id)
+        }));
+      } else if (comfy.presets && typeof comfy.presets === 'object') {
+        presetItems = Object.entries(comfy.presets).map(([key, meta]) => {
+          const shortDesc = meta?.desc ? String(meta.desc).split('(')[0].trim().slice(0, 42) : '';
+          return { val: key, label: shortDesc ? `${key} — ${shortDesc}` : key };
+        });
+      } else if (Array.isArray(comfy.preset_names)) {
+        presetItems = comfy.preset_names.map((name) => ({ val: name, label: name }));
+      }
+
+      if (presetItems.length && presetSel) {
         const current = presetSel.value;
-        presetSel.innerHTML = presets.map((p) => {
-          const val = typeof p === 'string' ? p : (p.id || p.slug || p.name);
-          const label = typeof p === 'string' ? p : (p.label || p.name || p.id);
-          return `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`;
-        }).join('');
+        presetSel.innerHTML = presetItems
+          .map((p) => `<option value="${escapeHtml(p.val)}">${escapeHtml(p.label)}</option>`)
+          .join('');
         if (current && presetSel.querySelector(`option[value="${CSS.escape(current)}"]`)) {
           presetSel.value = current;
         }
@@ -1664,8 +1701,9 @@
   }
 
   async function submitComfyRender() {
-    const preset = $('#comfy-preset-select')?.value || 'hero-dark';
-    const prompt = ($('#comfy-prompt-input')?.value || '').trim();
+    const preset = $('#comfy-preset-select')?.value || 'hero-specimen';
+    const rawPrompt = ($('#comfy-prompt-input')?.value || '').trim();
+    const prompt = rawPrompt || 'Obsidian glass monolith with warm antique gold rim lighting, studio render';
     const dryRun = Boolean($('#comfy-dry-run')?.checked);
     const btn = $('#comfy-render-btn');
     const out = $('#comfy-render-result');
@@ -1680,8 +1718,9 @@
       const res = await apiJson('/api/comfy/render', {
         method: 'POST',
         body: {
+          workflow: preset,
           preset,
-          prompt: prompt || undefined,
+          prompt,
           dry_run: dryRun
         }
       });

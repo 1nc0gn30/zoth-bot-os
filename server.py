@@ -714,6 +714,10 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             dry_run = True
 
         forward_payload = dict(body)
+        if "handle" not in forward_payload and forward_payload.get("account"):
+            forward_payload["handle"] = str(forward_payload["account"]).strip().lstrip("@")
+        elif isinstance(forward_payload.get("handle"), str):
+            forward_payload["handle"] = forward_payload["handle"].strip().lstrip("@")
         forward_payload["dryRun"] = dry_run
         forward_payload["dry_run"] = dry_run
         raw_payload = json.dumps(forward_payload, ensure_ascii=False).encode("utf-8")

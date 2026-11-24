@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.1.0</div>
+          <div class="brand-sub">DECK · v1.2.0</div>
         </div>
       </div>
 
@@ -147,7 +147,7 @@
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
                   <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
                   <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.1.0.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.2.0.">Draft X Thread</button>
                   <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
@@ -292,8 +292,9 @@
                 </label>
                 <div class="x-direct-side">
                   <label class="field-label">
-                    <span>Account Handle (optional)</span>
-                    <input type="text" id="x-direct-account" class="text-input text-input--sm" placeholder="@1nc0gn30">
+                    <span>Account Handle</span>
+                    <input type="text" id="x-direct-account" class="text-input text-input--sm" list="x-connected-handles" placeholder="@1nc0gn30">
+                    <datalist id="x-connected-handles"></datalist>
                   </label>
                   <label class="toggle-check">
                     <input type="checkbox" id="x-direct-dry-run" checked>
@@ -497,7 +498,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.1.0.apk" download="zoth-bot-os-v1.1.0.apk">Download Android APK v1.1.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.2.0.apk" download="zoth-bot-os-v1.2.0.apk">Download Android APK v1.2.0</a>
                   </div>
                 </div>
               </div>
@@ -517,10 +518,12 @@
                 <label class="field-label">
                   <span>Preset</span>
                   <select id="comfy-preset-select" class="select-control">
-                    <option value="hero-dark">Hero Dark (16:9)</option>
-                    <option value="social-square">Social Square (1:1)</option>
-                    <option value="thumbnail-16x9">YouTube Thumbnail (16:9)</option>
-                    <option value="obsidian-portrait">Obsidian Portrait (9:16)</option>
+                    <option value="hero-specimen">hero-specimen</option>
+                    <option value="og-social-card">og-social-card</option>
+                    <option value="product-packshot">product-packshot</option>
+                    <option value="ui-texture-tile">ui-texture-tile</option>
+                    <option value="brand-relight">brand-relight</option>
+                    <option value="hero-loop">hero-loop</option>
                   </select>
                 </label>
                 <label class="field-label">
