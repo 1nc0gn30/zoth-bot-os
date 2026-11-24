@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian_bg">#0B0C10</color>
+    <color name="obsidian_surface">#14161D</color>
+    <color name="obsidian_border">#2A2D38</color>
+    <color name="gold_primary">#D4AF37</color>
+    <color name="gold_bright">#F3D066</color>
+    <color name="gold_muted">#8A7328</color>
+    <color name="text_primary">#F4F4F6</color>
+    <color name="text_secondary">#A0A6B8</color>
+    <color name="error_red">#E55353</color>
+</resources>

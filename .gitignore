@@ -1,0 +1,14 @@
+# Android build artifacts (keep dist/*.apk)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/browser_profiles/
+data/uploads/
+data/screenshots/
+public/*.apk
+*.log

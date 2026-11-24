@@ -1,0 +1,20 @@
+{
+  "name": "Zoth Bot OS — Sovereign Command Deck",
+  "short_name": "Zoth Bot",
+  "description": "Mobile-first PWA and desktop command deck for Hermes, AGY, Chronicle Vault, Social Playbooks, and Netlify Cove.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0c10",
+  "theme_color": "#0b0c10",
+  "categories": ["productivity", "developer", "utilities"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

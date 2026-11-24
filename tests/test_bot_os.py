@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""
+Comprehensive end-to-end tests for Zoth Bot OS (server.py + sibling modules).
+Runs an isolated ThreadingHTTPServer on an ephemeral port with ZOTH_BOT_TEST_MODE=1.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import server as bot_server  # noqa: E402
+
+
+def _http_json(
+    base_url: str,
+    path: str,
+    method: str = "GET",
+    body: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, Any]:
+    url = f"{base_url}{path}"
+    data = None
+    req_headers = {"Accept": "application/json", **(headers or {})}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        req_headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            return exc.code, json.loads(raw)
+        except Exception:
+            return exc.code, raw
+
+
+@pytest.fixture(scope="module")
+def live_server() -> str:
+    prev_test_mode = os.environ.get("ZOTH_BOT_TEST_MODE")
+    os.environ["ZOTH_BOT_TEST_MODE"] = "1"
+    bot_server.ensure_dirs()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), bot_server.ZothBotHandler)
+    httpd.daemon_threads = True
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2.0)
+        if prev_test_mode is None:
+            os.environ.pop("ZOTH_BOT_TEST_MODE", None)
+        else:
+            os.environ["ZOTH_BOT_TEST_MODE"] = prev_test_mode
+
+
+def test_health_endpoint(live_server: str) -> None:
+    status, data = _http_json(live_server, "/health")
+    assert status == 200
+    assert data["ok"] is True
+    assert data["service"] == "zoth-bot-os"
+    assert "tailscale_url" in data
+
+
+def test_models_endpoint(live_server: str) -> None:
+    status, data = _http_json(live_server, "/api/models")
+    assert status == 200
+    assert isinstance(data.get("hermes"), list) and len(data["hermes"]) > 0
+    assert isinstance(data.get("agy"), list) and len(data["agy"]) > 0
+    assert isinstance(data.get("cove"), list) and len(data["cove"]) > 0
+    assert isinstance(data.get("providers"), dict)
+    assert data.get("default_hermes")
+    assert data.get("default_agy")
+    assert data.get("default_cove")
+
+
+@pytest.mark.parametrize("endpoint", ["/api/chat/run", "/api/chat"])
+def test_chat_run_and_sse_stream_in_test_mode(live_server: str, endpoint: str) -> None:
+    status, data = _http_json(
+        live_server,
+        endpoint,
+        method="POST",
+        body={
+            "engine": "hermes",
+            "model": "gemini-3.8-flash-high",
+            "prompt": "Ping Zoth Bot OS test mode",
+        },
+    )
+    assert status == 202
+    assert data["ok"] is True
+    job_id = data["job_id"]
+    assert job_id
+    assert data["stream_url"] == f"/api/chat/stream/{job_id}"
+
+    # Read SSE stream to completion
+    stream_url = f"{live_server}{data['stream_url']}"
+    events: list[tuple[str, dict[str, Any]]] = []
+    with urllib.request.urlopen(stream_url, timeout=10.0) as resp:
+        assert resp.status == 200
+        assert "text/event-stream" in resp.headers.get("Content-Type", "")
+        current_event = "message"
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line or line.startswith(":"):
+                continue
+            if line.startswith("event:"):
+                current_event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                payload = json.loads(line.split(":", 1)[1].strip())
+                events.append((current_event, payload))
+
+    event_types = [ev for ev, _ in events]
+    assert "chunk" in event_types
+    assert "done" in event_types
+    combined_text = "".join(p.get("text", "") for ev, p in events if ev == "chunk")
+    assert "[TEST MODE | hermes]" in combined_text
+    assert "Ping Zoth Bot OS test mode" in combined_text
+
+    # Verify job appears in /api/chat/jobs
+    j_status, j_data = _http_json(live_server, "/api/chat/jobs")
+    assert j_status == 200
+    assert any(j["job_id"] == job_id for j in j_data["jobs"])
+
+
+def test_uploads_json_and_multipart(live_server: str) -> None:
+    # 1. JSON base64 upload
+    sample_bytes = b"zoth-bot-os-json-upload"
+    status, data = _http_json(
+        live_server,
+        "/api/uploads",
+        method="POST",
+        body={
+            "filename": "hello.txt",
+            "data_base64": base64.b64encode(sample_bytes).decode("ascii"),
+        },
+    )
+    assert status == 201
+    assert data["ok"] is True
+    assert data["size"] == len(sample_bytes)
+    uploaded_path = Path(data["path"])
+    assert uploaded_path.is_file()
+    try:
+        # Fetch back via /uploads/<filename>
+        with urllib.request.urlopen(f"{live_server}{data['url']}", timeout=5.0) as resp:
+            assert resp.status == 200
+            assert resp.read() == sample_bytes
+    finally:
+        uploaded_path.unlink(missing_ok=True)
+
+    # 2. Multipart/form-data upload (as sent by browser FormData)
+    boundary = "----ZothBotTestBoundary7MA4YWxkTrZu0gW"
+    mp_bytes = b"zoth-bot-os-multipart-upload"
+    mp_body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="photo.bin"\r\n'
+        f"Content-Type: application/octet-stream\r\n\r\n"
+    ).encode("utf-8") + mp_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    req = urllib.request.Request(
+        f"{live_server}/api/uploads",
+        data=mp_body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=5.0) as resp:
+        assert resp.status == 201
+        mp_data = json.loads(resp.read().decode("utf-8"))
+    assert mp_data["ok"] is True
+    assert mp_data["size"] == len(mp_bytes)
+    mp_path = Path(mp_data["path"])
+    assert mp_path.is_file()
+    mp_path.unlink(missing_ok=True)
+
+
+def test_social_endpoints(live_server: str) -> None:
+    p_status, p_data = _http_json(live_server, "/api/social/profiles")
+    assert p_status == 200
+    assert p_data["ok"] is True
+    assert "profiles" in p_data
+    for plat in ("instagram", "youtube", "x"):
+        assert plat in p_data["profiles"]
+
+    pb_status, pb_data = _http_json(live_server, "/api/social/playbooks")
+    assert pb_status == 200
+    assert pb_data["ok"] is True
+    assert isinstance(pb_data.get("playbooks"), list)
+
+    # Save -> Get -> Delete ephemeral test playbook
+    slug = f"pytest-ephemeral-{int(time.time())}"
+    save_status, save_data = _http_json(
+        live_server,
+        "/api/social/playbooks",
+        method="POST",
+        body={
+            "slug": slug,
+            "name": "Pytest Ephemeral Flow",
+            "platform": "x",
+            "start_url": "https://x.com",
+            "steps": [{"action": "navigate", "url": "https://x.com"}],
+        },
+    )
+    assert save_status == 200
+    assert save_data["ok"] is True
+
+    try:
+        get_status, get_data = _http_json(live_server, f"/api/social/playbooks/{slug}")
+        assert get_status == 200
+        assert get_data["ok"] is True
+        assert get_data["playbook"]["slug"] == slug
+    finally:
+        del_status, del_data = _http_json(live_server, f"/api/social/playbooks/{slug}", method="DELETE")
+        assert del_status == 200
+        assert del_data["ok"] is True
+
+
+def test_cove_endpoints(live_server: str) -> None:
+    st_code, st_data = _http_json(live_server, "/api/cove/status?sites=0")
+    assert st_code == 200
+    assert st_data["ok"] is True
+    assert st_data["agent"] == "Cove"
+    assert "knowledge" in st_data
+
+    s_code, s_data = _http_json(live_server, "/api/cove/search?q=netlify&limit=3")
+    assert s_code == 200
+    assert s_data["ok"] is True
+    assert isinstance(s_data.get("results"), list)
+
+    d_code, d_data = _http_json(live_server, "/api/cove/docs")
+    assert d_code == 200
+    assert d_data["ok"] is True
+    assert isinstance(d_data.get("docs"), list)
+
+
+def test_system_status_endpoint(live_server: str) -> None:
+    status, data = _http_json(live_server, "/api/system/status")
+    assert status == 200
+    assert data["ok"] is True
+    assert data["service"] == "zoth-bot-os"
+    assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
+    assert isinstance(data.get("modules"), dict)
+    assert data["modules"]["social_engine"] is True
+    assert data["modules"]["cove_bridge"] is True
+    assert "zoth_comfy" in data

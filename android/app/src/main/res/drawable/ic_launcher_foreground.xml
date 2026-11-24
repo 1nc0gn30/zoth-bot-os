@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Gold geometric Zoth Bot OS emblem (kept inside 66dp safe zone: 21..87) -->
+    <!-- Outer gold hex ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#D4AF37"
+        android:strokeWidth="2.8"
+        android:strokeLineJoin="round"
+        android:pathData="M54,24 L78,38 L78,70 L54,84 L30,70 L30,38 Z" />
+    <!-- Crisp bold 'Z' monogram -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F3D066"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M40,40 L68,40 L40,68 L68,68" />
+    <!-- Bot orbital nodes (top & bottom crown points) -->
+    <path
+        android:fillColor="#F3D066"
+        android:pathData="M54,21 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path
+        android:fillColor="#D4AF37"
+        android:pathData="M54,87 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
+</vector>

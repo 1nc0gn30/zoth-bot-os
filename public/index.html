@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c10" id="meta-theme-color">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Zoth Bot">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Zoth Bot OS — Mobile-First PWA and Desktop Command Deck for Hermes, AGY, Chronicle Vault, Social Playbooks, and Netlify Cove.">
+  <title>Zoth Bot OS · Command Deck</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Left Navigation Rail -->
+    <aside class="nav-rail" aria-label="Primary navigation">
+      <div class="rail-brand">
+        <div class="brand-mark" aria-hidden="true">Z</div>
+        <div class="brand-copy">
+          <div class="brand-title">ZOTH BOT</div>
+          <div class="brand-sub">COMMAND DECK</div>
+        </div>
+      </div>
+
+      <div class="rail-status" id="rail-status-pill">
+        <span class="status-dot" id="rail-status-dot" aria-hidden="true"></span>
+        <span class="status-label" id="rail-status-text">Checking fleet…</span>
+      </div>
+
+      <nav class="rail-nav" role="tablist" aria-label="Workspace sections">
+        <button class="rail-tab is-active" type="button" role="tab" aria-selected="true" data-tab="chat">
+          <span class="tab-index">01</span>
+          <span class="tab-name">Chat</span>
+        </button>
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="convos">
+          <span class="tab-index">02</span>
+          <span class="tab-name">Convos</span>
+        </button>
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="social">
+          <span class="tab-index">03</span>
+          <span class="tab-name">Social</span>
+        </button>
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="cove">
+          <span class="tab-index">04</span>
+          <span class="tab-name">Cove</span>
+        </button>
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="system">
+          <span class="tab-index">05</span>
+          <span class="tab-name">System</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <button class="theme-btn" type="button" id="desktop-theme-toggle" aria-label="Toggle light or dark theme">
+          <svg class="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>
+          </svg>
+          <span class="theme-text" id="desktop-theme-label">Ivory Light</span>
+        </button>
+
+        <div class="rail-attribution">
+          <p class="attr-line">Engineered by <a href="https://nullai.tech" target="_blank" rel="noopener noreferrer">Neal Frazier Tech</a> (<a href="https://github.com/1nc0gn30" target="_blank" rel="noopener noreferrer">@1nc0gn30</a>) • NullAI Platform</p>
+          <div class="support-links">
+            <a class="support-link" href="https://buy.stripe.com/3cIfZg27PdKo2D64Ocfw40X" target="_blank" rel="noopener noreferrer">☕ Buy Us a Coffee</a>
+            <button class="support-link support-copy-sol" type="button" data-copy-sol="GG2eQbVh8ut1BK6j1A2tz7pSySdLpD38BgyEhGcxdXoK">◎ SOL Tip</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-column">
+      <!-- Mobile Sticky Top Header -->
+      <header class="mobile-header">
+        <div class="mobile-brand">
+          <span class="brand-mark brand-mark--sm" aria-hidden="true">Z</span>
+          <span class="mobile-title">ZOTH BOT</span>
+        </div>
+        <div class="mobile-header-actions">
+          <div class="engine-status-chip" id="mobile-status-chip">
+            <span class="status-dot" id="mobile-status-dot" aria-hidden="true"></span>
+            <span id="mobile-status-text">HERMES</span>
+          </div>
+          <button class="icon-btn" type="button" id="mobile-theme-toggle" aria-label="Toggle light or dark theme" title="Toggle theme">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace Views -->
+      <main class="workspace" id="workspace">
+        <!-- 01 · CHAT -->
+        <section class="view is-active" id="view-chat" role="tabpanel" aria-label="Chat">
+          <div class="chat-layout">
+            <div class="chat-toolbar">
+              <div class="toolbar-row">
+                <div class="segmented" role="group" aria-label="Select engine" id="engine-switcher">
+                  <button class="seg-btn is-active" type="button" data-engine="hermes">Hermes</button>
+                  <button class="seg-btn" type="button" data-engine="agy">AGY</button>
+                  <button class="seg-btn" type="button" data-engine="cove">Cove</button>
+                </div>
+
+                <div class="model-select-wrap">
+                  <label class="sr-only" for="model-select">Model</label>
+                  <select class="select-control" id="model-select" aria-label="Select model">
+                    <option value="">Loading models…</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="toolbar-meta">
+                <div class="reasoning-group is-hidden" id="reasoning-group" role="group" aria-label="AGY Reasoning Effort">
+                  <span class="meta-label">EFFORT</span>
+                  <button class="pill-btn" type="button" data-effort="low">Low</button>
+                  <button class="pill-btn is-active" type="button" data-effort="medium">Med</button>
+                  <button class="pill-btn" type="button" data-effort="high">High</button>
+                </div>
+
+                <div class="session-badge is-hidden" id="session-badge">
+                  <span class="meta-label">SESSION</span>
+                  <code id="session-id-text"></code>
+                  <button class="badge-close" type="button" id="clear-session-btn" aria-label="Start new session" title="Start new session">×</button>
+                </div>
+
+                <button class="ghost-btn ghost-btn--sm" type="button" id="new-chat-btn" title="Clear chat transcript">New Thread</button>
+              </div>
+            </div>
+
+            <div class="chat-feed" id="chat-feed" aria-live="polite">
+              <div class="chat-empty" id="chat-empty">
+                <div class="eyebrow">01 · MULTI-ENGINE COMMAND</div>
+                <h1>Hermes, AGY &amp; Cove in one deck.</h1>
+                <p>Select an engine and model above, attach phone photos or clips, or resume any Chronicle Vault session from Convos.</p>
+                <div class="quick-prompts">
+                  <button class="quick-chip" type="button" data-prompt="Summarize my open tasks and daemon fleet health.">Fleet &amp; tasks brief</button>
+                  <button class="quick-chip" type="button" data-prompt="What recent repos or deployments need attention?">Recent repo status</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a concise launch post for X and Instagram.">Draft social post</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="chat-composer-wrap">
+              <div class="attachments-bar is-hidden" id="chat-attachments"></div>
+              <form class="chat-composer" id="chat-form">
+                <input type="file" id="chat-file-input" class="sr-only" multiple accept="image/*,video/*,audio/*,.pdf,.txt,.md,.json,.csv">
+                <button class="icon-btn composer-attach" type="button" id="chat-attach-btn" aria-label="Attach photo, video, or file" title="Attach media">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                  </svg>
+                </button>
+                <label class="sr-only" for="chat-input">Message</label>
+                <textarea id="chat-input" class="composer-input" rows="1" placeholder="Message Hermes…" autocomplete="off"></textarea>
+                <button class="btn-danger is-hidden" type="button" id="chat-stop-btn" aria-label="Stop generation">Stop</button>
+                <button class="btn-primary" type="submit" id="chat-send-btn">Send</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- 02 · CONVOS -->
+        <section class="view" id="view-convos" role="tabpanel" aria-label="Chronicle Vault Conversations">
+          <div class="view-header">
+            <div>
+              <div class="eyebrow">02 · CHRONICLE VAULT</div>
+              <h1 class="view-title">Conversations &amp; Continuity</h1>
+            </div>
+            <button class="ghost-btn" type="button" id="convos-refresh-btn">Refresh</button>
+          </div>
+
+          <div class="split-layout convos-split">
+            <div class="pane pane-list">
+              <div class="filter-bar">
+                <div class="search-field">
+                  <label class="sr-only" for="convo-search">Search conversations</label>
+                  <input type="search" id="convo-search" class="text-input" placeholder="Search transcripts, repos, topics…">
+                </div>
+                <div class="segmented segmented--compact" id="convo-family-filter" role="group" aria-label="Filter by family">
+                  <button class="seg-btn is-active" type="button" data-family="all">All</button>
+                  <button class="seg-btn" type="button" data-family="hermes">Hermes</button>
+                  <button class="seg-btn" type="button" data-family="agy">AGY</button>
+                </div>
+              </div>
+
+              <!-- Continuity Recall Section -->
+              <div class="panel-block" id="continuity-panel">
+                <div class="panel-head">
+                  <span class="eyebrow">CONTINUITY RECALL</span>
+                  <span class="count-pill" id="continuity-count">0</span>
+                </div>
+                <div class="continuity-list" id="continuity-list">
+                  <div class="empty-inline">Loading open continuity items…</div>
+                </div>
+              </div>
+
+              <!-- Convos List -->
+              <div class="panel-block panel-block--grow">
+                <div class="panel-head">
+                  <span class="eyebrow">SESSIONS</span>
+                  <span class="count-pill" id="convos-count">0</span>
+                </div>
+                <div class="item-list" id="convos-list">
+                  <div class="empty-inline">Loading Chronicle Vault…</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Thread Preview Drawer / Desktop Right Pane -->
+            <div class="pane pane-detail" id="convo-detail-pane">
+              <div class="detail-topbar">
+                <button class="ghost-btn ghost-btn--sm mobile-only" type="button" id="convo-back-btn">← Back</button>
+                <div class="detail-heading">
+                  <div class="eyebrow" id="convo-detail-meta">SELECT A CONVERSATION</div>
+                  <h2 class="detail-title" id="convo-detail-title">Thread Inspector</h2>
+                </div>
+                <button class="btn-primary is-hidden" type="button" id="resume-in-chat-btn">Resume in Chat</button>
+              </div>
+              <div class="thread-body" id="convo-thread-body">
+                <div class="empty-state">
+                  <p>Choose a Hermes or AGY session to inspect messages and resume directly in Chat.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 03 · SOCIAL -->
+        <section class="view" id="view-social" role="tabpanel" aria-label="Social Teach-by-Recording Studio">
+          <div class="view-header">
+            <div>
+              <div class="eyebrow">03 · TEACH-BY-RECORDING STUDIO</div>
+              <h1 class="view-title">Social Automation Playbooks</h1>
+            </div>
+            <button class="ghost-btn" type="button" id="social-refresh-btn">Refresh</button>
+          </div>
+
+          <!-- Active Recording Banner -->
+          <div class="recording-banner is-hidden" id="recording-banner" role="status">
+            <div class="recording-info">
+              <span class="rec-dot" aria-hidden="true"></span>
+              <div>
+                <div class="rec-title">Recording <span id="rec-platform-label"></span></div>
+                <div class="rec-sub">Perform the workflow in the browser window, then stop to compile steps.</div>
+              </div>
+            </div>
+            <div class="recording-controls">
+              <input type="text" id="rec-name-input" class="text-input text-input--sm" placeholder="Playbook name (e.g. Post Reel)">
+              <button class="btn-danger" type="button" id="rec-stop-btn">■ Stop &amp; Save</button>
+            </div>
+          </div>
+
+          <!-- Platform Profile Cards -->
+          <div class="platform-grid" id="social-platforms-grid">
+            <div class="empty-inline">Loading social profiles…</div>
+          </div>
+
+          <div class="split-layout social-split">
+            <!-- Saved Playbooks List -->
+            <div class="pane pane-list">
+              <div class="panel-head">
+                <span class="eyebrow">SAVED PLAYBOOKS</span>
+                <span class="count-pill" id="playbooks-count">0</span>
+              </div>
+              <div class="item-list" id="playbooks-list">
+                <div class="empty-inline">Loading playbooks…</div>
+              </div>
+            </div>
+
+            <!-- Playbook Inspector & Runner -->
+            <div class="pane pane-detail" id="playbook-detail-pane">
+              <div class="empty-state" id="playbook-empty-state">
+                <p>Select a saved playbook to inspect recorded steps, supply caption/title/media, and run with live step telemetry.</p>
+              </div>
+
+              <div class="playbook-workspace is-hidden" id="playbook-workspace">
+                <div class="detail-topbar">
+                  <div class="detail-heading">
+                    <div class="eyebrow" id="pb-platform-badge">PLAYBOOK</div>
+                    <h2 class="detail-title" id="pb-title">Playbook Name</h2>
+                  </div>
+                  <button class="btn-primary" type="button" id="pb-run-btn">▶ Run Playbook</button>
+                </div>
+
+                <div class="pb-grid">
+                  <!-- Parameters Form -->
+                  <div class="pb-section">
+                    <div class="panel-head">
+                      <span class="eyebrow">RUN PARAMETERS</span>
+                    </div>
+                    <div class="form-stack">
+                      <label class="field-label">
+                        <span>Title</span>
+                        <input type="text" id="pb-param-title" class="text-input" placeholder="Post or video title…">
+                      </label>
+                      <label class="field-label">
+                        <span>Caption / Body</span>
+                        <textarea id="pb-param-caption" class="text-input" rows="3" placeholder="Caption, hashtags, or description…"></textarea>
+                      </label>
+                      <div class="field-label">
+                        <span>Media Upload</span>
+                        <div class="upload-row">
+                          <input type="file" id="pb-media-input" class="sr-only" accept="image/*,video/*">
+                          <button class="ghost-btn" type="button" id="pb-media-btn">Upload Media</button>
+                          <span class="upload-status" id="pb-media-status">No file attached</span>
+                        </div>
+                      </div>
+                      <div id="pb-extra-params" class="form-stack"></div>
+                    </div>
+                  </div>
+
+                  <!-- Recorded Steps Inspector -->
+                  <div class="pb-section">
+                    <div class="panel-head">
+                      <span class="eyebrow">RECORDED STEPS</span>
+                      <span class="count-pill" id="pb-steps-count">0</span>
+                    </div>
+                    <ol class="steps-list" id="pb-steps-list"></ol>
+                  </div>
+                </div>
+
+                <!-- Live Run Telemetry & Confirmation Screenshot -->
+                <div class="run-panel is-hidden" id="pb-run-panel">
+                  <div class="panel-head">
+                    <span class="eyebrow">LIVE RUN TELEMETRY</span>
+                    <span class="status-pill" id="pb-run-status">IDLE</span>
+                  </div>
+                  <div class="run-steps" id="pb-run-steps"></div>
+                  <div class="run-screenshot is-hidden" id="pb-run-screenshot-wrap">
+                    <div class="eyebrow">CONFIRMATION SCREENSHOT</div>
+                    <img id="pb-run-screenshot" alt="Social playbook run confirmation screenshot" loading="lazy">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 04 · COVE -->
+        <section class="view" id="view-cove" role="tabpanel" aria-label="Netlify Cove Agent">
+          <div class="view-header">
+            <div>
+              <div class="eyebrow">04 · NETLIFY COVE AGENT</div>
+              <h1 class="view-title">Sites &amp; Knowledge Base</h1>
+            </div>
+            <div class="header-actions">
+              <button class="btn-primary" type="button" id="ask-cove-btn">Ask Cove</button>
+              <button class="ghost-btn" type="button" id="cove-refresh-btn">Refresh</button>
+            </div>
+          </div>
+
+          <div class="cove-status-strip" id="cove-status-strip">
+            <div class="stat-card">
+              <div class="eyebrow">COVE ENGINE</div>
+              <div class="stat-value" id="cove-engine-state">Checking…</div>
+            </div>
+            <div class="stat-card">
+              <div class="eyebrow">NETLIFY SITES</div>
+              <div class="stat-value" id="cove-sites-count">—</div>
+            </div>
+            <div class="stat-card">
+              <div class="eyebrow">KB INDEX</div>
+              <div class="stat-value" id="cove-kb-count">—</div>
+            </div>
+          </div>
+
+          <div class="split-layout cove-split">
+            <div class="pane pane-list">
+              <div class="panel-head">
+                <span class="eyebrow">DEPLOYED SITES</span>
+              </div>
+              <div class="item-list" id="cove-sites-list">
+                <div class="empty-inline">Loading Netlify sites…</div>
+              </div>
+            </div>
+
+            <div class="pane pane-detail">
+              <div class="panel-head">
+                <span class="eyebrow">KNOWLEDGE BASE SEARCH</span>
+              </div>
+              <form class="kb-search-form" id="cove-search-form">
+                <label class="sr-only" for="cove-search-input">Search Cove Knowledge Base</label>
+                <input type="search" id="cove-search-input" class="text-input" placeholder="Search Cove docs, deploys, domains, playbooks…">
+                <button class="btn-primary" type="submit">Search</button>
+              </form>
+              <div class="kb-results" id="cove-search-results">
+                <div class="empty-state">
+                  <p>Query Cove's indexed knowledge base or launch Ask Cove for conversational site ops.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 05 · SYSTEM -->
+        <section class="view" id="view-system" role="tabpanel" aria-label="Phone Pairing and Daemon Fleet">
+          <div class="view-header">
+            <div>
+              <div class="eyebrow">05 · SYSTEM &amp; PHONE PAIRING</div>
+              <h1 class="view-title">Daemon Fleet &amp; Tailscale Deck</h1>
+            </div>
+            <button class="ghost-btn" type="button" id="system-refresh-btn">Refresh</button>
+          </div>
+
+          <div class="system-grid">
+            <!-- Phone Pairing Card -->
+            <section class="card pairing-card" aria-label="Tailscale Phone Pairing">
+              <div class="eyebrow">TAILSCALE PHONE PAIRING</div>
+              <h2 class="card-title">Scan to Open on iOS / Android</h2>
+              <p class="card-copy">Open on your phone over Tailscale, then tap <strong>Share → Add to Home Screen</strong> to install Zoth Bot OS as a standalone PWA.</p>
+              <div class="pairing-body">
+                <div class="qr-frame" id="tailscale-qr" aria-label="QR code for Tailscale phone URL"></div>
+                <div class="pairing-details">
+                  <div class="url-box">
+                    <code id="tailscale-url-text">https://zothos.tailb0828c.ts.net:8190</code>
+                  </div>
+                  <div class="pairing-actions">
+                    <button class="btn-primary" type="button" id="copy-tailscale-btn">Copy URL</button>
+                    <a class="ghost-btn" id="open-tailscale-link" href="https://zothos.tailb0828c.ts.net:8190" target="_blank" rel="noopener noreferrer">Open</a>
+                  </div>
+                  <div class="comfy-card" id="zoth-comfy-card">
+                    <div class="panel-head">
+                      <span class="eyebrow">ZOTH-COMFY PIPELINE</span>
+                      <span class="status-pill" id="comfy-status-pill">CHECKING</span>
+                    </div>
+                    <p class="comfy-detail" id="comfy-status-detail">Inspecting ComfyUI / zoth-comfy node…</p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Live Daemon Fleet -->
+            <section class="card fleet-card" aria-label="Daemon Fleet Status">
+              <div class="panel-head">
+                <span class="eyebrow">DAEMON FLEET</span>
+                <span class="count-pill" id="fleet-online-pill">—</span>
+              </div>
+              <div class="daemon-grid" id="daemon-grid">
+                <div class="empty-inline">Polling daemon fleet…</div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Footer Attribution & Support (Visible on Mobile & Desktop System View) -->
+          <footer class="system-footer">
+            <div class="footer-brand">
+              Engineered by <a href="https://nullai.tech" target="_blank" rel="noopener noreferrer">Neal Frazier Tech</a> (<a href="https://github.com/1nc0gn30" target="_blank" rel="noopener noreferrer">@1nc0gn30</a>) • NullAI Platform
+            </div>
+            <div class="footer-support">
+              <a class="ghost-btn ghost-btn--sm" href="https://buy.stripe.com/3cIfZg27PdKo2D64Ocfw40X" target="_blank" rel="noopener noreferrer">☕ Buy Us a Coffee</a>
+              <button class="ghost-btn ghost-btn--sm support-copy-sol" type="button" data-copy-sol="GG2eQbVh8ut1BK6j1A2tz7pSySdLpD38BgyEhGcxdXoK">◎ Copy SOL Tip</button>
+              <a class="ghost-btn ghost-btn--sm" href="solana:GG2eQbVh8ut1BK6j1A2tz7pSySdLpD38BgyEhGcxdXoK">SOL URI</a>
+            </div>
+          </footer>
+        </section>
+      </main>
+    </div>
+
+    <!-- Mobile Fixed Bottom Thumb-Zone 5-Tab Bar -->
+    <nav class="bottom-nav" role="tablist" aria-label="Mobile navigation">
+      <button class="bottom-tab is-active" type="button" role="tab" aria-selected="true" data-tab="chat">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span>Chat</span>
+      </button>
+      <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="convos">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+        </svg>
+        <span>Convos</span>
+      </button>
+      <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="social">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <polygon points="10 8 16 12 10 16 10 8"/>
+        </svg>
+        <span>Social</span>
+      </button>
+      <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="cove">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="2" y1="12" x2="22" y2="12"/>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+        </svg>
+        <span>Cove</span>
+      </button>
+      <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="system">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <line x1="8" y1="21" x2="16" y2="21"/>
+          <line x1="12" y1="17" x2="12" y2="21"/>
+        </svg>
+        <span>System</span>
+      </button>
+    </nav>
+  </div>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

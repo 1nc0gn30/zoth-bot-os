@@ -1,0 +1,94 @@
+{
+  "slug": "instagram-post",
+  "name": "Instagram Post",
+  "platform": "instagram",
+  "description": "Create an Instagram post from desktop web: upload {{media_path}}, advance crop/filter steps, enter {{caption}}, and Share.",
+  "variables": [
+    "media_path",
+    "caption"
+  ],
+  "source": "starter-template",
+  "created_at": "2026-11-24T00:00:00+00:00",
+  "updated_at": "2026-11-24T00:00:00+00:00",
+  "steps": [
+    {
+      "action": "goto",
+      "label": "Open Instagram Home",
+      "url": "https://www.instagram.com/",
+      "delay_ms": 1800
+    },
+    {
+      "action": "click",
+      "label": "Open Create modal",
+      "selector": "a:has-text(\"Create\")",
+      "selectors": [
+        "a:has-text(\"Create\")",
+        "svg[aria-label=\"New post\"]",
+        "[aria-label=\"New post\"]"
+      ],
+      "delay_ms": 1000
+    },
+    {
+      "action": "click",
+      "label": "Select Post submenu if shown",
+      "selector": "a:has-text(\"Post\")",
+      "selectors": [
+        "a:has-text(\"Post\")",
+        "[role=\"menuitem\"]:has-text(\"Post\")"
+      ],
+      "optional": true,
+      "timeout_ms": 3500,
+      "delay_ms": 800
+    },
+    {
+      "action": "upload",
+      "label": "Upload photo or video",
+      "selector": "input[type=\"file\"]",
+      "value": "{{media_path}}",
+      "delay_ms": 2200
+    },
+    {
+      "action": "click",
+      "label": "Next (Crop)",
+      "selector": "div[role=\"button\"]:has-text(\"Next\")",
+      "selectors": [
+        "div[role=\"button\"]:has-text(\"Next\")",
+        "button:has-text(\"Next\")"
+      ],
+      "delay_ms": 1200
+    },
+    {
+      "action": "click",
+      "label": "Next (Filters)",
+      "selector": "div[role=\"button\"]:has-text(\"Next\")",
+      "selectors": [
+        "div[role=\"button\"]:has-text(\"Next\")",
+        "button:has-text(\"Next\")"
+      ],
+      "delay_ms": 1200
+    },
+    {
+      "action": "fill",
+      "label": "Write caption",
+      "selector": "div[aria-label=\"Write a caption...\"]",
+      "selectors": [
+        "div[aria-label=\"Write a caption...\"]",
+        "textarea[aria-label=\"Write a caption...\"]",
+        "[role=\"textbox\"][contenteditable=\"true\"]"
+      ],
+      "value": "{{caption}}",
+      "contenteditable": true,
+      "delay_ms": 800
+    },
+    {
+      "action": "click",
+      "label": "Click Share",
+      "selector": "div[role=\"button\"]:has-text(\"Share\")",
+      "selectors": [
+        "div[role=\"button\"]:has-text(\"Share\")",
+        "button:has-text(\"Share\")"
+      ],
+      "delay_ms": 3000
+    }
+  ]
+}

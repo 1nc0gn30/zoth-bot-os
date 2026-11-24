@@ -1,0 +1,56 @@
+{
+  "slug": "x-post",
+  "name": "X (Twitter) Post",
+  "platform": "x",
+  "description": "Compose a post on X with {{caption}}, optionally attach {{media_path}}, and publish.",
+  "variables": [
+    "caption",
+    "media_path"
+  ],
+  "source": "starter-template",
+  "created_at": "2026-11-24T00:00:00+00:00",
+  "updated_at": "2026-11-24T00:00:00+00:00",
+  "steps": [
+    {
+      "action": "goto",
+      "label": "Open X Compose",
+      "url": "https://x.com/compose/post",
+      "delay_ms": 1200
+    },
+    {
+      "action": "fill",
+      "label": "Enter post caption",
+      "selector": "[data-testid=\"tweetTextarea_0\"]",
+      "selectors": [
+        "[data-testid=\"tweetTextarea_0\"]",
+        "div[role=\"textbox\"][contenteditable=\"true\"]"
+      ],
+      "value": "{{caption}}",
+      "contenteditable": true,
+      "delay_ms": 600
+    },
+    {
+      "action": "upload",
+      "label": "Attach optional photo or video",
+      "selector": "input[data-testid=\"fileInput\"]",
+      "selectors": [
+        "input[data-testid=\"fileInput\"]",
+        "input[type=\"file\"]"
+      ],
+      "value": "{{media_path}}",
+      "optional": true,
+      "delay_ms": 2500
+    },
+    {
+      "action": "click",
+      "label": "Click Post button",
+      "selector": "[data-testid=\"tweetButton\"]",
+      "selectors": [
+        "[data-testid=\"tweetButton\"]",
+        "[data-testid=\"tweetButtonInline\"]",
+        "button:has-text(\"Post\")"
+      ],
+      "delay_ms": 2000
+    }
+  ]
+}

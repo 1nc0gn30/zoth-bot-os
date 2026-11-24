@@ -1,0 +1,77 @@
+{
+  "slug": "youtube-upload",
+  "name": "YouTube Studio Upload",
+  "platform": "youtube",
+  "description": "Upload a video via YouTube Studio: click Create -> Upload videos, attach {{media_path}}, and fill {{title}} and {{caption}}.",
+  "variables": [
+    "media_path",
+    "title",
+    "caption"
+  ],
+  "source": "starter-template",
+  "created_at": "2026-11-24T00:00:00+00:00",
+  "updated_at": "2026-11-24T00:00:00+00:00",
+  "steps": [
+    {
+      "action": "goto",
+      "label": "Open YouTube Studio",
+      "url": "https://studio.youtube.com/",
+      "delay_ms": 2000
+    },
+    {
+      "action": "click",
+      "label": "Click Create button",
+      "selector": "#create-icon",
+      "selectors": [
+        "#create-icon",
+        "ytcp-button#create-icon",
+        "button[aria-label=\"Create\"]",
+        "button:has-text(\"Create\")"
+      ],
+      "delay_ms": 800
+    },
+    {
+      "action": "click",
+      "label": "Select Upload videos",
+      "selector": "tp-yt-paper-item#text-item-0",
+      "selectors": [
+        "tp-yt-paper-item#text-item-0",
+        "[role=\"menuitem\"]:has-text(\"Upload videos\")",
+        "yt-formatted-string:has-text(\"Upload videos\")"
+      ],
+      "delay_ms": 1000
+    },
+    {
+      "action": "upload",
+      "label": "Upload video file",
+      "selector": "input[type=\"file\"]",
+      "value": "{{media_path}}",
+      "delay_ms": 3500
+    },
+    {
+      "action": "fill",
+      "label": "Fill video title",
+      "selector": "#title-textarea #textbox",
+      "selectors": [
+        "#title-textarea #textbox",
+        "[aria-label*=\"Add a title\"][contenteditable=\"true\"]",
+        "div#textbox[contenteditable=\"true\"]"
+      ],
+      "value": "{{title}}",
+      "contenteditable": true,
+      "delay_ms": 800
+    },
+    {
+      "action": "fill",
+      "label": "Fill video description",
+      "selector": "#description-textarea #textbox",
+      "selectors": [
+        "#description-textarea #textbox",
+        "[aria-label*=\"Tell viewers about your video\"][contenteditable=\"true\"]"
+      ],
+      "value": "{{caption}}",
+      "contenteditable": true,
+      "delay_ms": 1000
+    }
+  ]
+}

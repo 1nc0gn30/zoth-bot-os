@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zoth Bot OS</string>
+    <string name="default_server_url">https://zothos.tailb0828c.ts.net:8190</string>
+    <string name="settings_title">Server Connection</string>
+    <string name="settings_url_label">Zoth Bot OS Server URL</string>
+    <string name="settings_url_hint">https://zothos.tailb0828c.ts.net:8190</string>
+    <string name="settings_token_label">Auth Token (Optional)</string>
+    <string name="settings_token_hint">Leave blank if not required</string>
+    <string name="offline_title">Connection Interrupted</string>
+    <string name="offline_subtitle">Unable to reach your Zoth Bot OS node. Verify Tailscale or LAN connectivity.</string>
+    <string name="action_reconnect">Reconnect</string>
+    <string name="action_settings">Server Settings</string>
+    <string name="action_save">Save &amp; Connect</string>
+    <string name="action_reset">Reset Default</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="cd_server_settings">Server settings</string>
+</resources>
