@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -48,6 +48,7 @@ if str(BASE_DIR) not in sys.path:
 
 import agent_runner
 import model_registry
+import thread_store
 
 PUBLIC_DIR = BASE_DIR / "public"
 DATA_DIR = BASE_DIR / "data"
@@ -185,6 +186,7 @@ def _build_system_status() -> dict[str, Any]:
             "social_engine": _load_optional_module("social_engine") is not None,
             "social_scheduler": _load_optional_module("social_scheduler") is not None,
             "cove_bridge": _load_optional_module("cove_bridge") is not None,
+            "thread_store": True,
         },
         "timestamp": time.time(),
     }
@@ -516,6 +518,315 @@ def _execute_allowlisted_action(action: str) -> tuple[int, dict[str, Any]]:
         return (
             int(HTTPStatus.INTERNAL_SERVER_ERROR),
             {"ok": False, "action": clean, "error": "action_failed", "detail": str(exc)},
+        )
+
+
+QUICK_MACROS: tuple[dict[str, str], ...] = (
+    {
+        "id": "fleet-health",
+        "name": "Fleet Health",
+        "description": "Live status of Zoth Bot OS, Chronicle Vault (:8161), Zoth Studio (:3000), and host telemetry.",
+        "category": "system",
+    },
+    {
+        "id": "cove-summary",
+        "name": "Cove Summary",
+        "description": "Cove knowledge base doc count and live Netlify site count from cove_bridge.",
+        "category": "cove",
+    },
+    {
+        "id": "social-queue",
+        "name": "Social Queue",
+        "description": "Scheduled social automation jobs count and next due job from social_scheduler.",
+        "category": "social",
+    },
+    {
+        "id": "comfy-status",
+        "name": "Comfy Status",
+        "description": "Live zoth-comfy status --json readiness, key source, and available presets.",
+        "category": "media",
+    },
+)
+
+QUICK_MACRO_IDS: tuple[str, ...] = tuple(m["id"] for m in QUICK_MACROS)
+
+
+def _extract_json_blob(text: str) -> Any:
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        idx = raw.find("{")
+        if idx != -1:
+            return json.loads(raw[idx:])
+        idx_arr = raw.find("[")
+        if idx_arr != -1:
+            return json.loads(raw[idx_arr:])
+        raise
+
+
+def _run_quick_macro(macro_id: str, server_port: int = 8190) -> tuple[int, dict[str, Any]]:
+    clean = (macro_id or "").strip().lower()
+    meta = next((m for m in QUICK_MACROS if m["id"] == clean), None)
+    if meta is None:
+        return (
+            int(HTTPStatus.BAD_REQUEST),
+            {
+                "ok": False,
+                "error": "unknown_macro",
+                "macro_id": clean,
+                "allowed_macros": list(QUICK_MACRO_IDS),
+                "message": f"Macro '{clean}' is not registered",
+            },
+        )
+
+    t0 = time.monotonic()
+
+    try:
+        if clean == "fleet-health":
+            targets = [
+                {"id": "chronicle-vault", "name": "Chronicle Vault", "port": 8161, "path": "/health"},
+                {"id": "zoth-studio", "name": "Zoth Studio v2", "port": 3000, "path": "/"},
+            ]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as pool:
+                probed = list(pool.map(_probe_port, targets))
+
+            bot_os_entry = {
+                "id": "zoth-bot-os",
+                "name": "Zoth Bot OS",
+                "port": int(server_port),
+                "url": f"http://127.0.0.1:{server_port}",
+                "online": True,
+                "http_status": 200,
+                "version": VERSION,
+                "latency_ms": 0.0,
+            }
+            services = [bot_os_entry, *probed]
+            telemetry = _build_system_telemetry()
+
+            online_count = sum(1 for s in services if s["online"])
+            ram = telemetry.get("ram") or {}
+            disk = telemetry.get("disk") or {}
+            cpu = telemetry.get("cpu") or {}
+            gpu = telemetry.get("gpu") or {}
+
+            ram_str = (
+                f"{ram['used_mb'] / 1024:.1f}/{ram['total_mb'] / 1024:.0f} GB ({ram['used_pct']}%)"
+                if ram.get("available")
+                else "N/A"
+            )
+            disk_str = f"{disk['free_gb']:.1f} GB free" if disk.get("available") else "N/A"
+            cpu_str = f"{cpu['temp_c']:.1f}°C" if cpu.get("available") and cpu.get("temp_c") is not None else "N/A"
+            gpu_str = (
+                f"{gpu['vram_used_mb']:.0f}/{gpu['vram_total_mb']:.0f} MB · {gpu['temp_c']:.0f}°C"
+                if gpu.get("available") and gpu.get("vram_used_mb") is not None
+                else "Standby"
+            )
+
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": True,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "summary": f"{online_count}/{len(services)} core services online · RAM {ram_str} · Disk {disk_str}",
+                    "metrics": [
+                        {"label": "Core Services", "value": f"{online_count}/{len(services)} LIVE"},
+                        {"label": "RAM", "value": ram_str},
+                        {"label": "Disk Free", "value": disk_str},
+                        {"label": "CPU Temp", "value": cpu_str},
+                        {"label": "GPU", "value": gpu_str},
+                    ],
+                    "data": {
+                        "version": VERSION,
+                        "services": services,
+                        "telemetry": telemetry,
+                    },
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        if clean == "cove-summary":
+            cove_mod = _load_optional_module("cove_bridge")
+            if cove_mod is None:
+                return (
+                    int(HTTPStatus.SERVICE_UNAVAILABLE),
+                    {"ok": False, "macro_id": clean, "error": "cove_bridge_unavailable"},
+                )
+            include_sites = os.environ.get("ZOTH_BOT_TEST_MODE") != "1"
+            status_data = cove_mod.get_cove_status(include_sites=include_sites)
+            kb = status_data.get("knowledge") or {}
+            sites_summary = status_data.get("sites_summary") or {}
+            cli = status_data.get("netlify_cli") or {}
+            doc_count = int(kb.get("doc_count", 0))
+            section_count = int(kb.get("section_count", 0))
+            site_count = int(sites_summary.get("count", 0))
+            logged_in = bool(cli.get("logged_in", False))
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": True,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "summary": f"{doc_count} Cove KB docs ({section_count} sections) · {site_count} Netlify sites",
+                    "metrics": [
+                        {"label": "KB Docs", "value": str(doc_count)},
+                        {"label": "KB Sections", "value": str(section_count)},
+                        {"label": "Netlify Sites", "value": str(site_count)},
+                        {"label": "Netlify CLI", "value": "LOGGED IN" if logged_in else "OFFLINE"},
+                    ],
+                    "data": {
+                        "kb_doc_count": doc_count,
+                        "kb_section_count": section_count,
+                        "netlify_site_count": site_count,
+                        "netlify_cli_logged_in": logged_in,
+                        "recent_sites": sites_summary.get("recent_sites") or [],
+                        "sites_error": sites_summary.get("error"),
+                    },
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        if clean == "social-queue":
+            sched_mod = _load_optional_module("social_scheduler")
+            if sched_mod is None:
+                return (
+                    int(HTTPStatus.SERVICE_UNAVAILABLE),
+                    {"ok": False, "macro_id": clean, "error": "social_scheduler_unavailable"},
+                )
+            listing = sched_mod.list_scheduled()
+            all_jobs = listing.get("jobs") or []
+            active_jobs = [j for j in all_jobs if j.get("status") == "scheduled"]
+            next_due = active_jobs[0] if active_jobs else None
+            scheduler_running = bool(listing.get("scheduler_running", False))
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            next_label = (
+                f"{next_due.get('platform', '').upper()} · {next_due.get('slug', '')} @ {next_due.get('run_at_iso', '')}"
+                if next_due
+                else "None queued"
+            )
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": True,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "summary": (
+                        f"{len(active_jobs)} scheduled job(s) active ({len(all_jobs)} total) · Next: {next_label}"
+                    ),
+                    "metrics": [
+                        {"label": "Active Queue", "value": str(len(active_jobs))},
+                        {"label": "Total Logged", "value": str(len(all_jobs))},
+                        {"label": "Ticker", "value": "RUNNING" if scheduler_running else "STANDBY"},
+                        {"label": "Next Due", "value": next_due.get("run_at_iso", "—") if next_due else "None"},
+                    ],
+                    "data": {
+                        "scheduled_count": len(active_jobs),
+                        "total_count": len(all_jobs),
+                        "scheduler_running": scheduler_running,
+                        "next_due": next_due,
+                    },
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        # comfy-status
+        comfy_bin = shutil.which("zoth-comfy") or (
+            "/home/zoth/.local/bin/zoth-comfy" if Path("/home/zoth/.local/bin/zoth-comfy").exists() else ""
+        )
+        if comfy_bin:
+            cmd = [comfy_bin, "status", "--json"]
+        elif COMFY_FOUNDRY_SCRIPT.is_file():
+            cmd = [sys.executable, str(COMFY_FOUNDRY_SCRIPT), "status", "--json"]
+        else:
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": True,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "summary": "zoth-comfy CLI not installed on this host",
+                    "metrics": [
+                        {"label": "CLI", "value": "MISSING"},
+                        {"label": "Configured", "value": "NO"},
+                    ],
+                    "data": {"available": False, "configured": False, "presets": []},
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10.0, check=False)
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        if proc.returncode != 0:
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": False,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "error": "comfy_status_failed",
+                    "summary": (proc.stderr or proc.stdout or "zoth-comfy status failed").strip(),
+                    "metrics": [{"label": "CLI", "value": "ERROR"}],
+                    "data": {"available": True, "returncode": proc.returncode, "stderr": (proc.stderr or "").strip()},
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        parsed = _extract_json_blob(proc.stdout) or {}
+        configured = bool(parsed.get("configured", False))
+        key_source = str(parsed.get("key_source") or "none")
+        base_url = str(parsed.get("base_url") or "https://cloud.comfy.org")
+        presets = parsed.get("presets") if isinstance(parsed.get("presets"), list) else []
+        return (
+            int(HTTPStatus.OK),
+            {
+                "ok": True,
+                "macro_id": clean,
+                "name": meta["name"],
+                "summary": (
+                    f"Comfy Cloud {'API key active' if configured else 'dry-run mode'} "
+                    f"({key_source}) · {len(presets)} presets ready"
+                ),
+                "metrics": [
+                    {"label": "Status", "value": "CONFIGURED" if configured else "DRY-RUN"},
+                    {"label": "Key Source", "value": key_source},
+                    {"label": "Presets", "value": str(len(presets))},
+                    {"label": "Endpoint", "value": base_url.replace("https://", "")},
+                ],
+                "data": {
+                    "available": True,
+                    "configured": configured,
+                    "key_source": key_source,
+                    "base_url": base_url,
+                    "presets": presets,
+                },
+                "duration_ms": duration_ms,
+                "timestamp": time.time(),
+            },
+        )
+    except Exception as exc:
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        return (
+            int(HTTPStatus.INTERNAL_SERVER_ERROR),
+            {
+                "ok": False,
+                "macro_id": clean,
+                "name": meta["name"],
+                "error": "macro_execution_failed",
+                "detail": str(exc),
+                "duration_ms": duration_ms,
+                "timestamp": time.time(),
+            },
         )
 
 
@@ -1132,6 +1443,24 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._send_json(model_registry.get_models_payload())
             return
 
+        if path == "/api/threads":
+            threads = thread_store.list_threads()
+            self._send_json({"ok": True, "count": len(threads), "threads": threads})
+            return
+
+        if path.startswith("/api/threads/"):
+            thread_id = urllib.parse.unquote(path[len("/api/threads/"):]).strip("/")
+            found = thread_store.get_thread(thread_id)
+            if found is None:
+                self._send_json({"ok": False, "error": "thread_not_found", "id": thread_id}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"ok": True, "thread": found})
+            return
+
+        if path == "/api/macros":
+            self._send_json({"ok": True, "version": VERSION, "macros": list(QUICK_MACROS)})
+            return
+
         if path == "/api/chat/jobs":
             self._send_json({"ok": True, "jobs": agent_runner.list_jobs()})
             return
@@ -1197,6 +1526,31 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             return
 
         path = parsed.path
+
+        if path == "/api/threads":
+            try:
+                body = self._read_json_body()
+                created, record = thread_store.upsert_thread(body)
+                self._send_json(
+                    {"ok": True, "created": created, "id": record["id"], "thread": record},
+                    HTTPStatus.CREATED if created else HTTPStatus.OK,
+                )
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": "bad_request", "message": str(exc)}, HTTPStatus.BAD_REQUEST)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "thread_save_failed", "message": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+
+        if path == "/api/macros/run":
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            macro_id = str(body.get("id") or body.get("macro") or body.get("macro_id") or "")
+            code, payload = _run_quick_macro(macro_id, server_port=self.server.server_address[1])
+            self._send_json(payload, code)
+            return
 
         if path in {"/api/chat/run", "/api/chat"}:
             try:
@@ -1336,6 +1690,14 @@ class ZothBotHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         if not self._check_auth(parsed):
+            return
+        if parsed.path.startswith("/api/threads/"):
+            thread_id = urllib.parse.unquote(parsed.path[len("/api/threads/"):]).strip("/")
+            deleted = thread_store.delete_thread(thread_id)
+            if not deleted:
+                self._send_json({"ok": False, "error": "thread_not_found", "id": thread_id}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"ok": True, "deleted": True, "id": thread_id})
             return
         if parsed.path == "/api/social/schedule" or parsed.path.startswith("/api/social/schedule/"):
             self._delegate_module("social_scheduler", "DELETE", parsed)

@@ -15,4 +15,6 @@
     <string name="action_reset">Reset Default</string>
     <string name="action_cancel">Cancel</string>
     <string name="cd_server_settings">Server settings</string>
+    <string name="cd_refresh_reconnect">Refresh or reconnect</string>
+    <string name="toast_back_again">Press back again to exit Zoth Bot OS</string>
 </resources>

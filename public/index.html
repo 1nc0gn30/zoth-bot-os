@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.3.0</div>
+          <div class="brand-sub">DECK · v1.4.0</div>
         </div>
       </div>
 
@@ -139,6 +139,17 @@
               </div>
             </div>
 
+            <!-- Synced Threads Bar (Cross-Device /api/threads) -->
+            <div class="threads-bar" id="threads-bar" aria-label="Synced chat threads">
+              <span class="meta-label threads-label">THREADS</span>
+              <label class="sr-only" for="thread-select">Synced thread</label>
+              <select class="select-control select-control--sm thread-select" id="thread-select" aria-label="Select synced chat thread">
+                <option value="">New unsaved thread</option>
+              </select>
+              <button class="ghost-btn ghost-btn--sm" type="button" id="thread-new-btn" title="Start a new synced thread">+ New</button>
+              <button class="ghost-btn ghost-btn--sm thread-delete-btn" type="button" id="thread-delete-btn" aria-label="Delete selected thread" title="Delete selected thread">🗑</button>
+            </div>
+
             <div class="chat-feed" id="chat-feed" aria-live="polite">
               <div class="chat-empty" id="chat-empty">
                 <div class="eyebrow">01 · MULTI-ENGINE COMMAND</div>
@@ -148,7 +159,7 @@
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
                   <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
                   <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.3.0.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.4.0.">Draft X Thread</button>
                   <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
@@ -542,7 +553,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.3.0.apk" download="zoth-bot-os-v1.3.0.apk">Download Android APK v1.3.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.4.0.apk" download="zoth-bot-os-v1.4.0.apk">Download Android APK v1.4.0</a>
                   </div>
                 </div>
               </div>
@@ -583,6 +594,24 @@
                 </div>
                 <div class="inline-result is-hidden" id="comfy-render-result" role="status"></div>
               </form>
+            </section>
+
+            <!-- 1-Tap Quick Macros -->
+            <section class="card quick-macros-card fleet-card--full" id="quick-macros-card" aria-label="1-Tap Quick Macros">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">1-TAP QUICK MACROS</span>
+                  <h2 class="card-title">Live Diagnostics &amp; Instant Briefs</h2>
+                </div>
+                <span class="status-pill" id="macros-status-pill">READY</span>
+              </div>
+              <div class="macros-grid" id="macros-grid">
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="fleet-health">⚡ Fleet Health</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="cove-summary">◈ Cove Summary</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="social-queue">⏱ Social Queue</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="comfy-status">✦ Comfy Status</button>
+              </div>
+              <div class="macro-output is-hidden" id="macro-output" role="status" aria-live="polite"></div>
             </section>
 
             <!-- 1-Tap Host Controls -->

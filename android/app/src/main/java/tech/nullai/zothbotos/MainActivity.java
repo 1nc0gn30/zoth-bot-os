@@ -50,7 +50,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.view.WindowInsetsControllerCompat;
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import java.io.File;
 import java.io.IOException;
@@ -68,10 +67,11 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_AUTH_TOKEN = "auth_token";
     private static final String DEFAULT_SERVER_URL = "https://zothos.tailb0828c.ts.net:8190";
-    private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/1.3.0";
+    private static final String APP_VERSION_NAME = "1.4.0";
+    private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
+    private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
 
     private WebView webView;
-    private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private LinearLayout offlineOverlay;
     private TextView offlineUrlText;
@@ -87,6 +87,7 @@ public class MainActivity extends AppCompatActivity {
     private File pendingCameraFile;
     private PermissionRequest pendingPermissionRequest;
     private boolean hasLoadError = false;
+    private long lastBackPressedMs = 0L;
 
     private final Runnable autoReconnectRunnable = () -> {
         if (!isFinishing() && !isDestroyed()
@@ -180,16 +181,22 @@ public class MainActivity extends AppCompatActivity {
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
 
         webView = findViewById(R.id.webView);
-        swipeRefresh = findViewById(R.id.swipeRefresh);
         progressBar = findViewById(R.id.progressBar);
         offlineOverlay = findViewById(R.id.offlineOverlay);
         offlineUrlText = findViewById(R.id.offlineUrlText);
         offlineErrorDetail = findViewById(R.id.offlineErrorDetail);
 
+        ImageButton btnRefresh = findViewById(R.id.btnRefresh);
         ImageButton btnSettings = findViewById(R.id.btnSettings);
         Button btnReconnect = findViewById(R.id.btnReconnect);
         Button btnOfflineSettings = findViewById(R.id.btnOfflineSettings);
 
+        btnRefresh.setOnClickListener(v -> reloadOrReconnect());
+        btnRefresh.setOnLongClickListener(v -> {
+            Toast.makeText(this, "Reconnecting to Zoth Bot OS…", Toast.LENGTH_SHORT).show();
+            loadConfiguredServer();
+            return true;
+        });
         btnSettings.setOnClickListener(v -> showSettingsDialog());
         btnSettings.setOnLongClickListener(v -> {
             showSettingsDialog();
@@ -198,7 +205,6 @@ public class MainActivity extends AppCompatActivity {
         btnReconnect.setOnClickListener(v -> loadConfiguredServer());
         btnOfflineSettings.setOnClickListener(v -> showSettingsDialog());
 
-        configureSwipeRefresh();
         configureWebView();
         configureBackNavigation();
         initNetworkCallback();
@@ -309,20 +315,17 @@ public class MainActivity extends AppCompatActivity {
         controller.setAppearanceLightNavigationBars(false);
     }
 
-    private void configureSwipeRefresh() {
-        swipeRefresh.setProgressBackgroundColorSchemeColor(Color.parseColor("#14161D"));
-        swipeRefresh.setColorSchemeColors(
-                Color.parseColor("#D4AF37"),
-                Color.parseColor("#F3D066"));
-        swipeRefresh.setOnChildScrollUpCallback((parent, child) ->
-                webView != null && webView.getScrollY() > 0);
-        swipeRefresh.setOnRefreshListener(() -> {
-            if (offlineOverlay.getVisibility() == View.VISIBLE || hasLoadError) {
-                loadConfiguredServer();
-            } else {
-                webView.reload();
-            }
-        });
+    private void reloadOrReconnect() {
+        if (webView == null) {
+            return;
+        }
+        if (offlineOverlay.getVisibility() == View.VISIBLE || hasLoadError || !isNetworkAvailable()) {
+            loadConfiguredServer();
+        } else {
+            progressBar.setVisibility(View.VISIBLE);
+            progressBar.setProgress(20);
+            webView.reload();
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -364,7 +367,6 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                swipeRefresh.setRefreshing(false);
                 progressBar.setVisibility(View.GONE);
                 if (!hasLoadError && (url == null || !url.startsWith("chrome-error://"))) {
                     offlineOverlay.setVisibility(View.GONE);
@@ -376,7 +378,6 @@ public class MainActivity extends AppCompatActivity {
                 if (request != null && request.isForMainFrame()) {
                     hasLoadError = true;
                     view.stopLoading();
-                    swipeRefresh.setRefreshing(false);
                     progressBar.setVisibility(View.GONE);
                     String detail = error != null && error.getDescription() != null
                             ? error.getDescription().toString()
@@ -391,7 +392,6 @@ public class MainActivity extends AppCompatActivity {
                     int code = errorResponse.getStatusCode();
                     if (code == 502 || code == 503 || code == 504) {
                         hasLoadError = true;
-                        swipeRefresh.setRefreshing(false);
                         progressBar.setVisibility(View.GONE);
                         showOfflineOverlay("HTTP " + code + " — Server unavailable");
                     }
@@ -648,9 +648,18 @@ public class MainActivity extends AppCompatActivity {
             public void handleOnBackPressed() {
                 if (webView != null && webView.canGoBack()) {
                     webView.goBack();
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                if (now - lastBackPressedMs < DOUBLE_BACK_EXIT_WINDOW_MS) {
+                    finish();
                 } else {
-                    setEnabled(false);
-                    getOnBackPressedDispatcher().onBackPressed();
+                    lastBackPressedMs = now;
+                    Toast.makeText(
+                            MainActivity.this,
+                            R.string.toast_back_again,
+                            Toast.LENGTH_SHORT
+                    ).show();
                 }
             }
         });
@@ -822,6 +831,16 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void openSettings() {
             runOnUiThread(MainActivity.this::showSettingsDialog);
+        }
+
+        @JavascriptInterface
+        public void reloadPage() {
+            runOnUiThread(MainActivity.this::reloadOrReconnect);
+        }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            return APP_VERSION_NAME;
         }
     }
 }

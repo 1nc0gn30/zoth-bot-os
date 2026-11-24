@@ -81,6 +81,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
+    assert data["version"] == "1.4.0"
     assert "tailscale_url" in data
 
 
@@ -258,12 +259,13 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.3.0"
+    assert data["version"] == "1.4.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
     assert data["modules"]["social_scheduler"] is True
     assert data["modules"]["cove_bridge"] is True
+    assert data["modules"]["thread_store"] is True
     assert "zoth_comfy" in data
 
 
@@ -409,7 +411,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "1.3.0"
+    assert data["version"] == "1.4.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -446,5 +448,170 @@ def test_system_action_rejects_unknown(live_server: str) -> None:
         method="POST",
         body={},
     )
+    assert st2 == 400
+    assert d2["ok"] is False
+
+
+def test_threads_crud_isolated(
+    live_server: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    isolated_threads = tmp_path / "threads.json"
+    monkeypatch.setenv("ZOTH_BOT_THREADS_FILE", str(isolated_threads))
+
+    # 1. Initially empty
+    st0, d0 = _http_json(live_server, "/api/threads")
+    assert st0 == 200
+    assert d0["ok"] is True
+    assert d0["count"] == 0
+    assert d0["threads"] == []
+
+    # 2. Create a synced thread
+    st1, d1 = _http_json(
+        live_server,
+        "/api/threads",
+        method="POST",
+        body={
+            "title": "Desktop to Phone Sync Test",
+            "engine": "hermes",
+            "model": "gemini-3.8-flash-high",
+            "messages": [
+                {"id": "u-1", "role": "user", "engine": "hermes", "text": "Check fleet health"},
+                {"id": "a-1", "role": "assistant", "engine": "hermes", "text": "All daemons operational."},
+            ],
+        },
+    )
+    assert st1 == 201
+    assert d1["ok"] is True
+    assert d1["created"] is True
+    tid = d1["id"]
+    assert tid.startswith("thr_")
+    assert d1["thread"]["message_count"] == 2
+    assert isolated_threads.is_file()
+
+    # 3. List returns summary metadata
+    st2, d2 = _http_json(live_server, "/api/threads")
+    assert st2 == 200
+    assert d2["count"] == 1
+    row = d2["threads"][0]
+    assert row["id"] == tid
+    assert row["title"] == "Desktop to Phone Sync Test"
+    assert row["engine"] == "hermes"
+    assert row["model"] == "gemini-3.8-flash-high"
+    assert row["message_count"] == 2
+    assert row["updated_at"]
+
+    # 4. Get full thread with messages
+    st3, d3 = _http_json(live_server, f"/api/threads/{tid}")
+    assert st3 == 200
+    assert d3["ok"] is True
+    assert len(d3["thread"]["messages"]) == 2
+    assert d3["thread"]["messages"][0]["text"] == "Check fleet health"
+
+    # 5. Upsert existing thread with new message
+    st4, d4 = _http_json(
+        live_server,
+        "/api/threads",
+        method="POST",
+        body={
+            "id": tid,
+            "title": "Updated Sync Thread",
+            "engine": "agy",
+            "model": "claude-opus-4-6-thinking",
+            "messages": [
+                {"id": "u-1", "role": "user", "engine": "hermes", "text": "Check fleet health"},
+                {"id": "a-1", "role": "assistant", "engine": "hermes", "text": "All daemons operational."},
+                {"id": "u-2", "role": "user", "engine": "agy", "text": "Summarize Cove sites"},
+            ],
+        },
+    )
+    assert st4 == 200
+    assert d4["created"] is False
+    assert d4["thread"]["title"] == "Updated Sync Thread"
+    assert d4["thread"]["engine"] == "agy"
+    assert d4["thread"]["message_count"] == 3
+
+    # 6. Delete thread
+    st5, d5 = _http_json(live_server, f"/api/threads/{tid}", method="DELETE")
+    assert st5 == 200
+    assert d5["ok"] is True
+    assert d5["deleted"] is True
+
+    # 7. Subsequent GET & DELETE return 404
+    st6, _ = _http_json(live_server, f"/api/threads/{tid}")
+    assert st6 == 404
+    st7, _ = _http_json(live_server, f"/api/threads/{tid}", method="DELETE")
+    assert st7 == 404
+
+
+def test_macros_list_endpoint(live_server: str) -> None:
+    st, data = _http_json(live_server, "/api/macros")
+    assert st == 200
+    assert data["ok"] is True
+    assert data["version"] == "1.4.0"
+    ids = {m["id"] for m in data["macros"]}
+    assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status"}
+
+
+def test_macros_run_fleet_health_and_comfy(live_server: str) -> None:
+    st1, d1 = _http_json(live_server, "/api/macros/run", method="POST", body={"id": "fleet-health"})
+    assert st1 == 200
+    assert d1["ok"] is True
+    assert d1["macro_id"] == "fleet-health"
+    service_ids = {s["id"] for s in d1["data"]["services"]}
+    assert {"zoth-bot-os", "chronicle-vault", "zoth-studio"}.issubset(service_ids)
+    assert "telemetry" in d1["data"]
+    assert isinstance(d1.get("metrics"), list) and len(d1["metrics"]) >= 4
+
+    st2, d2 = _http_json(live_server, "/api/macros/run", method="POST", body={"id": "comfy-status"})
+    assert st2 == 200
+    assert d2["ok"] is True
+    assert d2["macro_id"] == "comfy-status"
+    assert d2["data"]["available"] is True
+    assert isinstance(d2["data"].get("presets"), list)
+
+
+def test_macros_run_cove_and_social_queue(
+    live_server: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import social_scheduler
+
+    isolated_file = tmp_path / "macro_sched.json"
+    monkeypatch.setattr(social_scheduler, "SCHEDULE_FILE", isolated_file)
+
+    social_scheduler.add_scheduled(
+        slug="x-release-drop",
+        platform="x",
+        run_at_iso="2099-05-01T15:30:00Z",
+        vars_dict={"caption": "v1.4.0 live"},
+        mode="playbook",
+    )
+
+    st1, d1 = _http_json(live_server, "/api/macros/run", method="POST", body={"id": "social-queue"})
+    assert st1 == 200
+    assert d1["ok"] is True
+    assert d1["macro_id"] == "social-queue"
+    assert d1["data"]["scheduled_count"] == 1
+    assert d1["data"]["next_due"]["slug"] == "x-release-drop"
+
+    st2, d2 = _http_json(live_server, "/api/macros/run", method="POST", body={"id": "cove-summary"})
+    assert st2 == 200
+    assert d2["ok"] is True
+    assert d2["macro_id"] == "cove-summary"
+    assert isinstance(d2["data"]["kb_doc_count"], int)
+    assert isinstance(d2["data"]["netlify_site_count"], int)
+
+
+def test_macros_run_rejects_unknown(live_server: str) -> None:
+    st1, d1 = _http_json(live_server, "/api/macros/run", method="POST", body={"id": "drop-tables"})
+    assert st1 == 400
+    assert d1["ok"] is False
+    assert d1["error"] == "unknown_macro"
+    assert set(d1["allowed_macros"]) == {"fleet-health", "cove-summary", "social-queue", "comfy-status"}
+
+    st2, d2 = _http_json(live_server, "/api/macros/run", method="POST", body={})
     assert st2 == 400
     assert d2["ok"] is False

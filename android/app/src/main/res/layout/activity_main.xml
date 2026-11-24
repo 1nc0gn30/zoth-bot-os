@@ -6,19 +6,12 @@
     android:background="@color/obsidian_bg"
     android:fitsSystemWindows="true">
 
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-        android:id="@+id/swipeRefresh"
+    <WebView
+        android:id="@+id/webView"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
-
-        <WebView
-            android:id="@+id/webView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@color/obsidian_bg"
-            android:overScrollMode="never" />
-
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+        android:layout_height="match_parent"
+        android:background="@color/obsidian_bg"
+        android:overScrollMode="never" />
 
     <!-- Slim Gold page-load progress bar -->
     <ProgressBar
@@ -33,21 +26,41 @@
         android:progressBackgroundTint="@android:color/transparent"
         android:visibility="gone" />
 
-    <!-- Subtle 1-tap Obsidian + Gold Server Settings button -->
-    <ImageButton
-        android:id="@+id/btnSettings"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+    <!-- Subtle floating Refresh/Reconnect + Server Settings cluster -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:layout_gravity="top|end"
         android:layout_marginTop="10dp"
         android:layout_marginEnd="10dp"
-        android:alpha="0.82"
-        android:background="@drawable/bg_fab_gear"
-        android:contentDescription="@string/cd_server_settings"
-        android:elevation="6dp"
-        android:padding="9dp"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_settings_gear" />
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/btnRefresh"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:alpha="0.82"
+            android:background="@drawable/bg_fab_gear"
+            android:contentDescription="@string/cd_refresh_reconnect"
+            android:elevation="6dp"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_refresh" />
+
+        <ImageButton
+            android:id="@+id/btnSettings"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:alpha="0.82"
+            android:background="@drawable/bg_fab_gear"
+            android:contentDescription="@string/cd_server_settings"
+            android:elevation="6dp"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings_gear" />
+
+    </LinearLayout>
 
     <!-- Clean Obsidian + Gold Offline / Reconnect Overlay -->
     <LinearLayout

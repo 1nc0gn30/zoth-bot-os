@@ -4,6 +4,7 @@
   const DEFAULT_TAILSCALE_URL = 'https://zothos.tailb0828c.ts.net:8190';
   const SOLANA_TIP_ADDRESS = 'GG2eQbVh8ut1BK6j1A2tz7pSySdLpD38BgyEhGcxdXoK';
   const CHAT_STORAGE_KEY = 'zoth_bot_chat_history_v1';
+  const ACTIVE_THREAD_KEY = 'zoth_bot_active_thread_id_v1';
   const MAX_PERSISTED_MESSAGES = 60;
 
   const state = {
@@ -16,6 +17,8 @@
     allModelGroups: [],
     effort: 'medium',
     sessionId: null,
+    threads: [],
+    activeThreadId: localStorage.getItem(ACTIVE_THREAD_KEY) || '',
     attachments: [],
     messages: [],
     activeJobId: null,
@@ -42,6 +45,7 @@
     runPollTimer: null,
     coveSites: [],
     comfyStatus: null,
+    activeMacroId: null,
     pendingHostAction: null,
     tailscaleUrl: DEFAULT_TAILSCALE_URL
   };
@@ -484,14 +488,168 @@
     }
   }
 
-  function clearChatHistory() {
+  function setActiveThreadId(threadId) {
+    state.activeThreadId = threadId || '';
+    try {
+      if (state.activeThreadId) {
+        localStorage.setItem(ACTIVE_THREAD_KEY, state.activeThreadId);
+      } else {
+        localStorage.removeItem(ACTIVE_THREAD_KEY);
+      }
+    } catch {}
+    renderThreadsBar();
+  }
+
+  function renderThreadsBar() {
+    const sel = $('#thread-select');
+    const delBtn = $('#thread-delete-btn');
+    if (!sel) return;
+
+    const opts = ['<option value="">New unsaved thread</option>'];
+    (state.threads || []).forEach((t) => {
+      const count = Number(t.message_count || 0);
+      const eng = (t.engine || 'hermes').toUpperCase();
+      const title = String(t.title || 'Untitled Thread');
+      const label = `${title} · ${eng} (${count})`;
+      const selected = t.id === state.activeThreadId ? ' selected' : '';
+      opts.push(`<option value="${escapeHtml(t.id)}"${selected}>${escapeHtml(label)}</option>`);
+    });
+    sel.innerHTML = opts.join('');
+    if (state.activeThreadId && sel.querySelector(`option[value="${CSS.escape(state.activeThreadId)}"]`)) {
+      sel.value = state.activeThreadId;
+    } else {
+      sel.value = '';
+    }
+    if (delBtn) delBtn.disabled = !state.activeThreadId;
+  }
+
+  async function loadThreads(autoRestoreIfEmpty = false) {
+    try {
+      const data = await apiJson('/api/threads');
+      state.threads = Array.isArray(data.threads) ? data.threads : [];
+      if (state.activeThreadId && !state.threads.some((t) => t.id === state.activeThreadId)) {
+        setActiveThreadId('');
+      } else {
+        renderThreadsBar();
+      }
+      if (autoRestoreIfEmpty && !state.messages.length && state.activeThreadId) {
+        await selectThread(state.activeThreadId, true);
+      }
+    } catch {
+      renderThreadsBar();
+    }
+  }
+
+  async function selectThread(threadId, silent = false) {
+    if (!threadId) {
+      startNewThread(silent);
+      return;
+    }
+    stopActiveChat();
+    try {
+      const data = await apiJson(`/api/threads/${encodeURIComponent(threadId)}`);
+      const t = data.thread;
+      if (!t) return;
+      state.messages = Array.isArray(t.messages)
+        ? t.messages.map((m) => ({ ...m, streaming: false }))
+        : [];
+      if (t.engine && ['hermes', 'agy', 'cove'].includes(t.engine)) {
+        setEngine(t.engine);
+      }
+      if (t.model) {
+        state.model = t.model;
+        populateModelSelect();
+      }
+      setSessionId(null);
+      setActiveThreadId(t.id);
+      saveChatHistory();
+      renderChatFeed();
+      if (!silent) toast(`Loaded thread: ${t.title}`);
+    } catch (err) {
+      if (!silent) toast(`Failed to load thread: ${err.message}`);
+    }
+  }
+
+  async function syncActiveThread() {
+    if (!state.messages.length) return;
+    const cleanMessages = state.messages.slice(-MAX_PERSISTED_MESSAGES).map((m) => ({
+      id: m.id,
+      role: m.role,
+      engine: m.engine || state.engine,
+      model: m.model || state.model,
+      text: m.text || '',
+      tools: Array.isArray(m.tools) ? m.tools : [],
+      attachments: Array.isArray(m.attachments) ? m.attachments : [],
+      streaming: false
+    }));
+
+    const existing = state.threads.find((t) => t.id === state.activeThreadId);
+    const firstUser = cleanMessages.find((m) => m.role === 'user' && m.text.trim());
+    const derivedTitle = existing?.title
+      || (firstUser ? firstUser.text.trim().replace(/\s+/g, ' ').slice(0, 60) : 'Synced Thread');
+
+    try {
+      const res = await apiJson('/api/threads', {
+        method: 'POST',
+        body: {
+          id: state.activeThreadId || undefined,
+          title: derivedTitle,
+          engine: state.engine,
+          model: state.model || '',
+          messages: cleanMessages
+        }
+      });
+      if (res?.thread?.id) {
+        state.activeThreadId = res.thread.id;
+        try {
+          localStorage.setItem(ACTIVE_THREAD_KEY, state.activeThreadId);
+        } catch {}
+        const summary = {
+          id: res.thread.id,
+          title: res.thread.title,
+          engine: res.thread.engine,
+          model: res.thread.model,
+          updated_at: res.thread.updated_at,
+          message_count: res.thread.message_count
+        };
+        state.threads = [summary, ...state.threads.filter((t) => t.id !== summary.id)];
+        renderThreadsBar();
+      }
+    } catch {
+      // Non-fatal: localStorage still retains messages if backend unreachable
+    }
+  }
+
+  function startNewThread(silent = false) {
     stopActiveChat();
     state.messages = [];
     setSessionId(null);
+    setActiveThreadId('');
     try {
       localStorage.removeItem(CHAT_STORAGE_KEY);
     } catch {}
     renderChatFeed();
+    if (!silent) toast('Started new synced thread');
+  }
+
+  async function deleteActiveThread() {
+    if (!state.activeThreadId) {
+      toast('No saved thread selected');
+      return;
+    }
+    const targetId = state.activeThreadId;
+    try {
+      await apiJson(`/api/threads/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
+      state.threads = state.threads.filter((t) => t.id !== targetId);
+      startNewThread(true);
+      toast('Synced thread deleted');
+    } catch (err) {
+      toast(`Delete failed: ${err.message}`);
+    }
+  }
+
+  function clearChatHistory() {
+    startNewThread(true);
     toast('Chat history cleared');
   }
 
@@ -766,6 +924,7 @@
     };
     state.messages.push(userMsg, assistantMsg);
     saveChatHistory();
+    syncActiveThread();
     renderChatFeed();
     setStreamingUi(true);
 
@@ -789,6 +948,7 @@
         assistantMsg.text = res.reply || res.response || res.text;
         assistantMsg.streaming = false;
         saveChatHistory();
+        syncActiveThread();
         updateStreamingNode(assistantMsg);
         setStreamingUi(false);
         return;
@@ -825,6 +985,7 @@
           assistantMsg.text += `\n\n**Error:** ${evt.error || evt.message || 'Stream error'}`;
           assistantMsg.streaming = false;
           saveChatHistory();
+          syncActiveThread();
           updateStreamingNode(assistantMsg);
           stopActiveChat();
           return;
@@ -834,6 +995,7 @@
           if (evt.text && !assistantMsg.text) assistantMsg.text = evt.text;
           assistantMsg.streaming = false;
           saveChatHistory();
+          syncActiveThread();
           updateStreamingNode(assistantMsg);
           stopActiveChat();
           return;
@@ -859,6 +1021,7 @@
           } else if (evtName === 'done' || evtName === 'complete') {
             assistantMsg.streaming = false;
             saveChatHistory();
+            syncActiveThread();
             updateStreamingNode(assistantMsg);
             stopActiveChat();
           }
@@ -870,6 +1033,7 @@
           assistantMsg.streaming = false;
           if (!assistantMsg.text) assistantMsg.text = '_Stream closed._';
           saveChatHistory();
+          syncActiveThread();
           updateStreamingNode(assistantMsg);
         }
         stopActiveChat();
@@ -878,6 +1042,7 @@
       assistantMsg.text = `**Request failed:** ${err.message}`;
       assistantMsg.streaming = false;
       saveChatHistory();
+      syncActiveThread();
       updateStreamingNode(assistantMsg);
       setStreamingUi(false);
     }
@@ -1951,6 +2116,115 @@
     }
   }
 
+  async function runQuickMacro(macroId) {
+    const pill = $('#macros-status-pill');
+    const out = $('#macro-output');
+    const buttons = $$('.macro-btn');
+    state.activeMacroId = macroId;
+
+    buttons.forEach((b) => {
+      b.disabled = true;
+      b.classList.toggle('is-active', b.dataset.macroId === macroId);
+    });
+    if (pill) {
+      pill.textContent = 'RUNNING';
+      pill.className = 'status-pill is-warn';
+    }
+    if (out) {
+      out.className = 'macro-output';
+      out.innerHTML = `<p class="macro-summary">Running <strong>${escapeHtml(macroId)}</strong>…</p>`;
+    }
+
+    try {
+      const res = await apiJson('/api/macros/run', {
+        method: 'POST',
+        body: { id: macroId }
+      });
+      if (pill) {
+        pill.textContent = res.ok ? 'OK' : 'WARN';
+        pill.className = `status-pill ${res.ok ? 'is-ok' : 'is-warn'}`;
+      }
+      renderMacroOutput(res);
+      toast(`${res.name || macroId} complete (${res.duration_ms ?? 0} ms)`);
+    } catch (err) {
+      if (pill) {
+        pill.textContent = 'ERROR';
+        pill.className = 'status-pill is-err';
+      }
+      if (out) {
+        out.className = 'macro-output is-err';
+        out.innerHTML = `<p class="macro-summary">Macro failed: ${escapeHtml(err.message)}</p>`;
+      }
+      toast(`Macro failed: ${err.message}`);
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  function renderMacroOutput(res) {
+    const out = $('#macro-output');
+    if (!out || !res) return;
+
+    const metrics = Array.isArray(res.metrics) ? res.metrics : [];
+    const metricsHtml = metrics.length
+      ? `<div class="macro-metrics-grid">${metrics.map((m) => `
+          <div class="macro-metric-tile">
+            <div class="macro-metric-label">${escapeHtml(m.label)}</div>
+            <div class="macro-metric-value" title="${escapeHtml(m.value)}">${escapeHtml(m.value)}</div>
+          </div>
+        `).join('')}</div>`
+      : '';
+
+    const detailRows = [];
+    const data = res.data || {};
+    if (res.macro_id === 'fleet-health' && Array.isArray(data.services)) {
+      data.services.forEach((s) => {
+        detailRows.push(`
+          <div class="macro-detail-row">
+            <span class="macro-detail-key">${escapeHtml(s.name)} <span class="macro-detail-val">:${escapeHtml(s.port)}</span></span>
+            <span class="status-pill ${s.online ? 'is-ok' : 'is-err'}">${s.online ? 'LIVE' : 'DOWN'}</span>
+          </div>
+        `);
+      });
+    } else if (res.macro_id === 'cove-summary' && Array.isArray(data.recent_sites) && data.recent_sites.length) {
+      data.recent_sites.forEach((site) => {
+        detailRows.push(`
+          <div class="macro-detail-row">
+            <span class="macro-detail-key">${escapeHtml(site.name || 'site')}</span>
+            <span class="macro-detail-val">${escapeHtml(site.custom_domain || site.url || '')}</span>
+          </div>
+        `);
+      });
+    } else if (res.macro_id === 'social-queue' && data.next_due) {
+      detailRows.push(`
+        <div class="macro-detail-row">
+          <span class="macro-detail-key">Next: ${escapeHtml(data.next_due.slug || data.next_due.mode)} (${escapeHtml((data.next_due.platform || '').toUpperCase())})</span>
+          <span class="macro-detail-val">${escapeHtml(formatTime(data.next_due.run_at_iso))}</span>
+        </div>
+      `);
+    } else if (res.macro_id === 'comfy-status' && Array.isArray(data.presets) && data.presets.length) {
+      detailRows.push(`
+        <div class="macro-detail-row">
+          <span class="macro-detail-key">Presets</span>
+          <span class="macro-detail-val">${escapeHtml(data.presets.join(', '))}</span>
+        </div>
+      `);
+    }
+
+    const detailsHtml = detailRows.length ? `<div class="macro-details-list">${detailRows.join('')}</div>` : '';
+
+    out.className = `macro-output${res.ok ? '' : ' is-err'}`;
+    out.innerHTML = `
+      <div class="macro-output-head">
+        <span class="macro-output-title">${escapeHtml(res.name || res.macro_id)}</span>
+        <span class="count-pill">${escapeHtml(res.duration_ms != null ? `${res.duration_ms} ms` : 'LIVE')}</span>
+      </div>
+      <p class="macro-summary">${escapeHtml(res.summary || '')}</p>
+      ${metricsHtml}
+      ${detailsHtml}
+    `;
+  }
+
   async function executeHostAction(actionId) {
     const pill = $('#host-action-pill');
     const out = $('#host-action-result');
@@ -2385,6 +2659,13 @@
     $('#export-chat-btn')?.addEventListener('click', exportChatMarkdown);
     $('#new-chat-btn')?.addEventListener('click', clearChatHistory);
 
+    // Synced Threads Bar
+    $('#thread-select')?.addEventListener('change', (e) => {
+      selectThread(e.target.value);
+    });
+    $('#thread-new-btn')?.addEventListener('click', () => startNewThread(false));
+    $('#thread-delete-btn')?.addEventListener('click', deleteActiveThread);
+
     // Code block 1-tap copy delegation (Chat + Convos)
     $('#chat-feed')?.addEventListener('click', handleCodeCopyClick);
     $('#convo-thread-body')?.addEventListener('click', handleCodeCopyClick);
@@ -2677,6 +2958,12 @@
       submitComfyRender();
     });
 
+    // 1-Tap Quick Macros
+    $('#macros-grid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-macro-id]');
+      if (btn) runQuickMacro(btn.dataset.macroId);
+    });
+
     // 1-Tap Host Controls & Retire Grok Bot confirm prompt
     $('#host-controls-grid')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-host-action]');
@@ -2717,6 +3004,7 @@
     renderQrCode('#tailscale-qr', state.tailscaleUrl);
     applyShareSheetParams();
     loadModels();
+    loadThreads(true);
     loadSystemStatus();
     registerServiceWorker();
   }

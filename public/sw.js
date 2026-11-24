@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zoth-bot-os-shell-v1';
+const CACHE_NAME = 'zoth-bot-os-v1.4.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
