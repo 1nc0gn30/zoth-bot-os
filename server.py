@@ -21,6 +21,7 @@ import concurrent.futures
 import email.parser
 import email.policy
 import fnmatch
+import hashlib
 import hmac
 import json
 import mimetypes
@@ -39,7 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
+APK_VERSION_CODE = 8
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -59,6 +61,7 @@ SCREENSHOTS_DIR = DATA_DIR / "screenshots"
 
 VAULT_BASE_URL = os.environ.get("ZOTH_VAULT_URL", "http://127.0.0.1:8161").rstrip("/")
 X_CONNECTOR_URL = os.environ.get("ZOTH_X_CONNECTOR_URL", "http://127.0.0.1:8152").rstrip("/")
+SIGNAL_BRIDGE_URL = os.environ.get("ZOTH_SIGNAL_BRIDGE_URL", "http://127.0.0.1:8768").rstrip("/")
 COMFY_FOUNDRY_SCRIPT = Path(
     os.environ.get(
         "ZOTH_COMFY_FOUNDRY_SCRIPT",
@@ -79,6 +82,7 @@ DAEMON_PROBES: list[dict[str, Any]] = [
     {"id": "azoth-local-agent", "name": "aZoth Local Agent", "port": 8136, "path": "/", "tailscale_url": "https://zothos.tailb0828c.ts.net:8136"},
     {"id": "zoth-relay-mobile", "name": "Zoth Relay Mobile", "port": 8766, "path": "/", "tailscale_url": ""},
     {"id": "zoth-vault-daemon", "name": "Zoth Vault Daemon", "port": 8787, "path": "/", "tailscale_url": ""},
+    {"id": "zoth-signal-bridge", "name": "Signal Bridge", "port": 8768, "path": "/health", "tailscale_url": ""},
     {"id": "agy-gateway", "name": "AGY Model Gateway", "port": 18000, "path": "/v1/models", "tailscale_url": ""},
 ]
 
@@ -364,6 +368,257 @@ def _read_gpu_telemetry() -> dict[str, Any]:
         return {"available": False, "reason": "nvidia-smi timeout"}
     except Exception as exc:
         return {"available": False, "reason": str(exc)}
+
+
+def _parse_android_gradle_version() -> tuple[str, int]:
+    gradle = BASE_DIR / "android" / "app" / "build.gradle"
+    ver_name = VERSION
+    ver_code = APK_VERSION_CODE
+    if gradle.is_file():
+        try:
+            text = gradle.read_text(encoding="utf-8", errors="replace")
+            m_name = re.search(r'versionName\s+"([^"]+)"', text)
+            m_code = re.search(r"versionCode\s+(\d+)", text)
+            if m_name:
+                ver_name = m_name.group(1).strip()
+            if m_code:
+                ver_code = int(m_code.group(1))
+        except Exception:
+            pass
+    return ver_name, ver_code
+
+
+def _build_app_version_info() -> dict[str, Any]:
+    apk_ver, apk_code = _parse_android_gradle_version()
+    expected_name = f"zoth-bot-os-v{apk_ver}.apk"
+    apk_path: Path | None = None
+    for cand in (PUBLIC_DIR / expected_name, BASE_DIR / "dist" / expected_name):
+        if cand.is_file():
+            apk_path = cand
+            break
+    if apk_path is None:
+        apks = sorted(PUBLIC_DIR.glob("zoth-bot-os-v*.apk"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if apks:
+            apk_path = apks[0]
+
+    apk_filename = apk_path.name if apk_path else expected_name
+    apk_size = apk_path.stat().st_size if apk_path and apk_path.is_file() else 0
+    apk_sha256 = ""
+    if apk_path and apk_path.is_file():
+        try:
+            h = hashlib.sha256()
+            with apk_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            apk_sha256 = h.hexdigest()[:16]
+        except OSError:
+            pass
+
+    git_commit = ""
+    git_subject = ""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(BASE_DIR), "log", "-1", "--format=%h|%s"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode == 0 and "|" in (proc.stdout or ""):
+            git_commit, git_subject = proc.stdout.strip().split("|", 1)
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "service": "zoth-bot-os",
+        "server_version": VERSION,
+        "apk_version": apk_ver,
+        "apk_version_code": apk_code,
+        "apk_available": bool(apk_path and apk_path.is_file()),
+        "apk_filename": apk_filename,
+        "apk_url": f"/{apk_filename}",
+        "apk_size_bytes": apk_size,
+        "apk_sha256_short": apk_sha256,
+        "git_commit": git_commit,
+        "git_subject": git_subject,
+        "changelog": [
+            "All 27+ AGY models unlocked (Gemini 4 Neon/Carbon/Argon/Hydrogen, Orchestrators, Claude Opus & Sonnet 5.5, GPT-OSS 120B)",
+            "Fixed AGY --effort conflict errors, AGY step_update streaming, and Hermes duplicate reply text",
+            "Added AGY execution controls (Effort, Mode, Workspace CWD, Sandbox, Auto-Approve) + token telemetry",
+            "In-app 1-tap OTA Android APK updater + host APK rebuild & service update",
+            "Enhanced all 7 tools: AI X Drafts, Cove Live HTTP Ping, Bolt Inline Preview Drawer, Convos AGY/Hermes Resume & Bot Promote, Signal Notify",
+        ],
+        "timestamp": time.time(),
+    }
+
+
+def _execute_app_update(action: str) -> tuple[int, dict[str, Any]]:
+    clean = (action or "check").strip().lower()
+    if clean == "check":
+        return int(HTTPStatus.OK), _build_app_version_info()
+
+    if os.environ.get("ZOTH_BOT_TEST_MODE") == "1":
+        if clean in {"rebuild-apk", "pull-and-restart", "restart-service"}:
+            return int(HTTPStatus.OK), {
+                "ok": True,
+                "action": clean,
+                "simulated": True,
+                "message": f"Simulated {clean} in test mode",
+                "version_info": _build_app_version_info(),
+            }
+        return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "unknown_update_action", "action": clean}
+
+    t0 = time.monotonic()
+    if clean == "rebuild-apk":
+        android_dir = BASE_DIR / "android"
+        gradlew = android_dir / "gradlew"
+        if not gradlew.is_file():
+            return int(HTTPStatus.SERVICE_UNAVAILABLE), {"ok": False, "error": "gradlew_missing"}
+        proc = subprocess.run(
+            [str(gradlew), "assembleDebug"],
+            cwd=str(android_dir),
+            capture_output=True,
+            text=True,
+            timeout=180.0,
+            check=False,
+        )
+        duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        if proc.returncode != 0:
+            return int(HTTPStatus.INTERNAL_SERVER_ERROR), {
+                "ok": False,
+                "action": clean,
+                "returncode": proc.returncode,
+                "duration_ms": duration_ms,
+                "error": (proc.stderr or proc.stdout or "Gradle build failed").strip()[-500:],
+            }
+        built = android_dir / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+        apk_ver, _ = _parse_android_gradle_version()
+        out_name = f"zoth-bot-os-v{apk_ver}.apk"
+        (BASE_DIR / "dist").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(built, BASE_DIR / "dist" / out_name)
+        shutil.copy2(built, PUBLIC_DIR / out_name)
+        return int(HTTPStatus.OK), {
+            "ok": True,
+            "action": clean,
+            "duration_ms": duration_ms,
+            "message": f"Built & published {out_name}",
+            "version_info": _build_app_version_info(),
+        }
+
+    if clean in {"pull-and-restart", "restart-service"}:
+        pull_out = ""
+        if clean == "pull-and-restart":
+            rem = subprocess.run(
+                ["git", "-C", str(BASE_DIR), "remote"],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if rem.returncode == 0 and (rem.stdout or "").strip():
+                p = subprocess.run(
+                    ["git", "-C", str(BASE_DIR), "pull", "--ff-only"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+                pull_out = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+            else:
+                pull_out = "Local workspace up to date (no git remote configured)."
+
+        # Trigger clean systemd restart asynchronously so HTTP response completes first
+        def _delayed_restart() -> None:
+            time.sleep(1.2)
+            subprocess.run(["systemctl", "--user", "restart", "zoth-bot-os.service"], check=False)
+
+        import threading as _thr
+        _thr.Thread(target=_delayed_restart, daemon=True).start()
+        return int(HTTPStatus.OK), {
+            "ok": True,
+            "action": clean,
+            "message": "Restarting Zoth Bot OS service cleanly in 1s…",
+            "git_output": pull_out,
+            "version_info": _build_app_version_info(),
+        }
+
+    return int(HTTPStatus.BAD_REQUEST), {
+        "ok": False,
+        "error": "unknown_update_action",
+        "allowed": ["check", "rebuild-apk", "pull-and-restart", "restart-service"],
+    }
+
+
+def _send_signal_notify(text: str, recipient: str = "") -> tuple[int, dict[str, Any]]:
+    msg = (text or "").strip()
+    if not msg:
+        return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "missing_text"}
+    if os.environ.get("ZOTH_BOT_TEST_MODE") == "1":
+        return int(HTTPStatus.OK), {
+            "ok": True,
+            "simulated": True,
+            "channel": "signal",
+            "status": "DELIVERED",
+            "length": len(msg),
+        }
+    body: dict[str, Any] = {"text": msg}
+    if recipient:
+        body["recipient"] = recipient
+    req = urllib.request.Request(
+        f"{SIGNAL_BRIDGE_URL}/api/signal/send",
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw else {}
+            ok = resp.status < 400 and data.get("status") != "FAILED"
+            return (int(HTTPStatus.OK if ok else HTTPStatus.BAD_GATEWAY), {"ok": ok, **data})
+    except Exception as exc:
+        return int(HTTPStatus.BAD_GATEWAY), {"ok": False, "error": "signal_bridge_unreachable", "detail": str(exc)}
+
+
+def _ping_live_url(raw_url: str) -> tuple[int, dict[str, Any]]:
+    target = (raw_url or "").strip()
+    if not target:
+        return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "missing_url"}
+    if not target.startswith(("http://", "https://")):
+        target = "https://" + target
+    parsed = urllib.parse.urlparse(target)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "invalid_url"}
+    if os.environ.get("ZOTH_BOT_TEST_MODE") == "1":
+        return int(HTTPStatus.OK), {"ok": True, "url": target, "http_status": 200, "latency_ms": 12.0, "simulated": True}
+    t0 = time.monotonic()
+    req = urllib.request.Request(target, headers={"User-Agent": f"zoth-bot-os/{VERSION}"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            return int(HTTPStatus.OK), {
+                "ok": resp.status < 400,
+                "url": target,
+                "http_status": resp.status,
+                "latency_ms": round((time.monotonic() - t0) * 1000.0, 1),
+                "server": resp.headers.get("Server", ""),
+            }
+    except urllib.error.HTTPError as exc:
+        return int(HTTPStatus.OK), {
+            "ok": False,
+            "url": target,
+            "http_status": exc.code,
+            "latency_ms": round((time.monotonic() - t0) * 1000.0, 1),
+            "error": str(exc),
+        }
+    except Exception as exc:
+        return int(HTTPStatus.OK), {
+            "ok": False,
+            "url": target,
+            "http_status": None,
+            "latency_ms": round((time.monotonic() - t0) * 1000.0, 1),
+            "error": str(exc),
+        }
 
 
 def _build_system_telemetry() -> dict[str, Any]:
@@ -1512,7 +1767,13 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/models":
-            self._send_json(model_registry.get_models_payload())
+            qs = urllib.parse.parse_qs(parsed.query)
+            force_ref = qs.get("refresh", ["0"])[0] in {"1", "true", "yes"}
+            self._send_json(model_registry.get_models_payload(force_refresh=force_ref))
+            return
+
+        if path == "/api/app/version":
+            self._send_json(_build_app_version_info())
             return
 
         if path == "/api/threads":
@@ -1720,12 +1981,19 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
                     on_complete_cb = _save_bot_mem
 
+                raw_add_dirs = body.get("add_dirs")
+                add_dirs = [str(d).strip() for d in raw_add_dirs if str(d).strip()] if isinstance(raw_add_dirs, list) else []
+
                 job = agent_runner.start_job(
                     engine=str(body.get("engine") or (active_bot.get("default_engine") if active_bot else "") or "hermes"),
                     prompt=effective_prompt,
                     model=str(body.get("model") or (active_bot.get("default_model") if active_bot else "") or ""),
                     provider=str(body.get("provider") or ""),
                     effort=str(body.get("effort") or body.get("reasoning_effort") or ""),
+                    mode=str(body.get("mode") or body.get("agy_mode") or ""),
+                    sandbox=bool(body.get("sandbox", False)),
+                    auto_approve=bool(body.get("auto_approve", True)),
+                    add_dirs=add_dirs,
                     session_id=str(body.get("session_id") or ""),
                     image_path=str(body.get("image_path") or first_attachment or ""),
                     cwd=effective_cwd,
@@ -1811,7 +2079,34 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "upload_failed", "message": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
-        # System & Comfy Foundry POST endpoints
+        # System, App Update, Signal & Comfy Foundry POST endpoints
+        if path == "/api/app/update":
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            code, payload = _execute_app_update(str(body.get("action") or "check"))
+            self._send_json(payload, code)
+            return
+        if path == "/api/signal/notify":
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            code, payload = _send_signal_notify(str(body.get("text") or body.get("message") or ""), str(body.get("recipient") or ""))
+            self._send_json(payload, code)
+            return
+        if path == "/api/cove/ping":
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            code, payload = _ping_live_url(str(body.get("url") or ""))
+            self._send_json(payload, code)
+            return
         if path == "/api/system/sync-vault":
             self._handle_sync_vault()
             return

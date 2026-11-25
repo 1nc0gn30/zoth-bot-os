@@ -15,7 +15,12 @@
     modelsByEngine: {},
     defaultModels: {},
     allModelGroups: [],
-    effort: 'medium',
+    modelProviderMap: {},
+    effort: 'auto',
+    agyMode: '',
+    agyCwd: '',
+    agySandbox: false,
+    agyAutoApprove: true,
     sessionId: null,
     threads: [],
     activeThreadId: localStorage.getItem(ACTIVE_THREAD_KEY) || '',
@@ -53,7 +58,10 @@
     selectedBotDetail: null,
     autoBotEnabled: true,
     boltStatus: null,
-    boltSites: []
+    boltSites: [],
+    appVersionInfo: null,
+    boltPreviewSite: null,
+    boltPreviewMode: 'desktop'
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -289,8 +297,10 @@
     $$('#engine-switcher .seg-btn').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.engine === engine);
     });
+    const agyBar = $('#agy-options-bar');
+    if (agyBar) agyBar.classList.toggle('is-hidden', engine !== 'agy');
     const reasoningGroup = $('#reasoning-group');
-    if (reasoningGroup) reasoningGroup.classList.toggle('is-hidden', engine !== 'agy');
+    if (reasoningGroup && !agyBar) reasoningGroup.classList.toggle('is-hidden', engine !== 'agy');
 
     const input = $('#chat-input');
     if (input) {
@@ -313,17 +323,29 @@
     }
   }
 
-  async function loadModels() {
+  async function loadModels(forceRefresh = false) {
     try {
-      const data = await apiJson('/api/models');
+      const data = await apiJson(forceRefresh ? '/api/models?refresh=1' : '/api/models');
       state.defaultModels = {
         hermes: data.default_hermes || '',
         agy: data.default_agy || '',
         cove: data.default_cove || ''
       };
+      state.modelProviderMap = {};
+      if (data.providers && typeof data.providers === 'object') {
+        Object.entries(data.providers).forEach(([prov, list]) => {
+          (list || []).forEach((m) => {
+            const id = typeof m === 'string' ? m : m.id;
+            if (id) state.modelProviderMap[id] = prov;
+          });
+        });
+      }
       const groups = normalizeModelGroups(data);
       state.allModelGroups = groups;
       populateModelSelect();
+      if (forceRefresh) {
+        toast(`Loaded ${data.agy_count || (data.agy || []).length} AGY + ${(data.hermes || []).length} Hermes models`);
+      }
     } catch (err) {
       const sel = $('#model-select');
       if (sel) sel.innerHTML = `<option value="">Default (${escapeHtml(state.engine)})</option>`;
@@ -331,7 +353,7 @@
   }
 
   function normalizeModelGroups(data) {
-    // Supports Zoth Bot OS unified payload: { hermes, agy, cove, providers }
+    // Supports Zoth Bot OS unified payload: { hermes, agy, agy_families, cove, providers }
     if (!data) return [];
     if (Array.isArray(data.hermes) || Array.isArray(data.agy) || Array.isArray(data.cove)) {
       const groups = [];
@@ -344,7 +366,12 @@
       } else if (Array.isArray(data.hermes) && data.hermes.length) {
         groups.push({ label: 'Hermes Models', engine: 'hermes', models: data.hermes });
       }
-      if (Array.isArray(data.agy) && data.agy.length) {
+      if (data.agy_families && typeof data.agy_families === 'object' && Object.keys(data.agy_families).length) {
+        Object.entries(data.agy_families).forEach(([fam, models]) => {
+          if (!Array.isArray(models) || !models.length) return;
+          groups.push({ label: `AGY · ${fam}`, provider: 'agy', engine: 'agy', models });
+        });
+      } else if (Array.isArray(data.agy) && data.agy.length) {
         groups.push({ label: 'Antigravity (AGY)', engine: 'agy', models: data.agy });
       }
       if (Array.isArray(data.cove) && data.cove.length) {
@@ -872,6 +899,24 @@
     bubble.innerHTML = m.text ? renderMarkdown(m.text) : (m.streaming ? '<em>Thinking…</em>' : '');
     wrap.appendChild(bubble);
 
+    if (m.role !== 'user' && !m.streaming && m.text) {
+      const actions = document.createElement('div');
+      actions.className = 'msg-actions';
+      const usageParts = [];
+      if (m.duration_sec != null) usageParts.push(`${m.duration_sec}s`);
+      const outTok = m.usage?.output_tokens ?? m.usage?.output;
+      const totTok = m.usage?.total_tokens ?? m.usage?.total;
+      if (outTok) usageParts.push(`${outTok} out`);
+      else if (totTok) usageParts.push(`${totTok} tok`);
+      actions.innerHTML = `
+        <button type="button" class="ghost-btn ghost-btn--sm" data-msg-copy="${escapeHtml(m.id || '')}">Copy</button>
+        <button type="button" class="ghost-btn ghost-btn--sm" data-msg-signal="${escapeHtml(m.id || '')}">Signal</button>
+        ${state.activeBotId ? `<button type="button" class="ghost-btn ghost-btn--sm" data-msg-save-mem="${escapeHtml(m.id || '')}">Pin Mem</button>` : ''}
+        ${usageParts.length ? `<span class="msg-usage-pill">${escapeHtml(usageParts.join(' · '))}</span>` : ''}
+      `;
+      wrap.appendChild(actions);
+    }
+
     return wrap;
   }
 
@@ -938,16 +983,24 @@
     setStreamingUi(true);
 
     try {
+      const resolvedProvider = state.engine === 'hermes'
+        ? (state.modelProviderMap?.[state.model] || undefined)
+        : undefined;
       const payload = {
         engine: state.engine,
         model: state.model || undefined,
+        provider: resolvedProvider,
         message: trimmed,
         prompt: trimmed,
         bot_id: state.activeBotId || undefined,
         auto_bot: state.autoBotEnabled,
         history: state.messages.slice(-8).map((m) => ({ role: m.role, text: m.text || '' })),
         session_id: state.sessionId || undefined,
-        reasoning_effort: state.engine === 'agy' ? state.effort : undefined,
+        effort: state.engine === 'agy' && state.effort !== 'auto' ? state.effort : undefined,
+        mode: state.engine === 'agy' && state.agyMode ? state.agyMode : undefined,
+        cwd: state.engine === 'agy' && state.agyCwd ? state.agyCwd : undefined,
+        sandbox: state.engine === 'agy' ? Boolean(state.agySandbox) : undefined,
+        auto_approve: state.engine === 'agy' ? Boolean(state.agyAutoApprove) : undefined,
         attachments: attachmentsSnapshot.map((a) => a.path || a.url || a.id)
       };
 
@@ -1019,6 +1072,8 @@
 
         if (type === 'done' || type === 'complete' || evt.done === true) {
           if (evt.text && !assistantMsg.text) assistantMsg.text = evt.text;
+          if (evt.usage && typeof evt.usage === 'object') assistantMsg.usage = evt.usage;
+          if (evt.duration_sec != null) assistantMsg.duration_sec = evt.duration_sec;
           assistantMsg.streaming = false;
           saveChatHistory();
           syncActiveThread();
@@ -1182,6 +1237,8 @@
       $('#convo-detail-meta').textContent = `${family.toUpperCase()} · ${state.selectedConvo.session_id}`;
       $('#convo-detail-title').textContent = state.selectedConvo.title;
       if (resumeBtn) resumeBtn.classList.remove('is-hidden');
+      $('#resume-in-agy-btn')?.classList.remove('is-hidden');
+      $('#convo-promote-bot-btn')?.classList.remove('is-hidden');
 
       renderConvosList();
 
@@ -1951,7 +2008,10 @@
                 <div class="site-name">${escapeHtml(name)}</div>
                 ${url ? `<a class="site-url" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>` : ''}
               </div>
-              <button class="ghost-btn ghost-btn--sm" type="button" data-ask-cove-site="${escapeHtml(name)}">Ask</button>
+              <div class="site-card-actions">
+                ${url ? `<button class="ghost-btn ghost-btn--sm" type="button" data-ping-cove-url="${escapeHtml(url)}">Ping</button>` : ''}
+                <button class="ghost-btn ghost-btn--sm" type="button" data-ask-cove-site="${escapeHtml(name)}">Ask</button>
+              </div>
             </div>
           `;
         }).join('');
@@ -2772,9 +2832,27 @@
     $('#thread-new-btn')?.addEventListener('click', () => startNewThread(false));
     $('#thread-delete-btn')?.addEventListener('click', deleteActiveThread);
 
-    // Code block 1-tap copy delegation (Chat + Convos)
-    $('#chat-feed')?.addEventListener('click', handleCodeCopyClick);
+    // Code block 1-tap copy & message action delegation (Chat + Convos)
+    $('#chat-feed')?.addEventListener('click', (e) => {
+      handleCodeCopyClick(e);
+      handleChatMessageAction(e);
+    });
     $('#convo-thread-body')?.addEventListener('click', handleCodeCopyClick);
+
+    // Refresh models & AGY execution options
+    $('#refresh-models-btn')?.addEventListener('click', () => loadModels(true));
+    $('#agy-mode-select')?.addEventListener('change', (e) => { state.agyMode = e.target.value || ''; });
+    $('#agy-cwd-select')?.addEventListener('change', (e) => { state.agyCwd = e.target.value || ''; });
+    $('#agy-auto-approve-toggle')?.addEventListener('click', (e) => {
+      state.agyAutoApprove = !state.agyAutoApprove;
+      e.currentTarget.classList.toggle('is-active', state.agyAutoApprove);
+      e.currentTarget.setAttribute('aria-pressed', state.agyAutoApprove ? 'true' : 'false');
+    });
+    $('#agy-sandbox-toggle')?.addEventListener('click', (e) => {
+      state.agySandbox = !state.agySandbox;
+      e.currentTarget.classList.toggle('is-active', state.agySandbox);
+      e.currentTarget.setAttribute('aria-pressed', state.agySandbox ? 'true' : 'false');
+    });
 
     // Voice-to-text mic button
     initVoiceInput();
@@ -2898,6 +2976,20 @@
       switchTab('chat');
       toast(`Resumed ${eng.toUpperCase()} session`);
     });
+    $('#resume-in-agy-btn')?.addEventListener('click', () => {
+      if (!state.selectedConvo) return;
+      setEngine('agy');
+      setSessionId(state.selectedConvo.family === 'agy' ? (state.selectedConvo.session_id || state.selectedConvo.id) : null);
+      $('#convo-detail-pane')?.classList.remove('is-mobile-open');
+      switchTab('chat');
+      const inp = $('#chat-input');
+      if (inp && state.selectedConvo.family !== 'agy') {
+        inp.value = `Continue work from Chronicle Vault thread "${state.selectedConvo.title}" (${state.selectedConvo.id}).`;
+      }
+      inp?.focus();
+      toast('Opened thread in AGY');
+    });
+    $('#convo-promote-bot-btn')?.addEventListener('click', promoteSelectedConvoToBot);
 
     // Social platform buttons, recording, playbooks, upload, run
     $('#social-refresh-btn')?.addEventListener('click', loadSocial);
@@ -3037,6 +3129,8 @@
     });
 
     $('#cove-sites-list')?.addEventListener('click', (e) => {
+      const pingBtn = e.target.closest('[data-ping-cove-url]');
+      if (pingBtn) return pingCoveLiveSite(pingBtn.dataset.pingCoveUrl, pingBtn);
       const btn = e.target.closest('[data-ask-cove-site]');
       if (!btn) return;
       setEngine('cove');
@@ -3047,6 +3141,18 @@
         inp.focus();
       }
     });
+    $('#cove-quick-ops')?.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-cove-ask]');
+      if (!chip) return;
+      setEngine('cove');
+      switchTab('chat');
+      const inp = $('#chat-input');
+      if (inp) {
+        inp.value = chip.dataset.coveAsk || '';
+        inp.focus();
+      }
+    });
+    $('#x-direct-ai-draft-btn')?.addEventListener('click', draftXPostWithAgy);
 
     $('#cove-search-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -3086,6 +3192,7 @@
       createNewProjectBot();
     });
     $('#bots-scan-btn')?.addEventListener('click', scanWorkspaceForBots);
+    $('#bots-promote-all-btn')?.addEventListener('click', promoteAllScannedProjects);
     $('#bots-scan-close')?.addEventListener('click', () => {
       $('#bots-scan-card')?.classList.add('is-hidden');
     });
@@ -3108,11 +3215,36 @@
       $('#chat-input')?.focus();
       toast(`Chatting as ${b.name} (${b.memory_tag})`);
     });
+    $('#bot-export-btn')?.addEventListener('click', exportSelectedBotMarkdown);
     $('#bot-sync-vault-btn')?.addEventListener('click', syncSelectedBotToVault);
     $('#bot-delete-btn')?.addEventListener('click', deleteSelectedBot);
     $('#tools-launchpad-grid')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-launch-tab]');
       if (btn) switchTab(btn.dataset.launchTab);
+    });
+
+    // In-App OTA Self-Update & Signal Quick Notify
+    $('#app-update-now-btn')?.addEventListener('click', triggerInAppUpdate);
+    $('#banner-update-now-btn')?.addEventListener('click', triggerInAppUpdate);
+    $('#banner-update-dismiss')?.addEventListener('click', () => $('#app-update-banner')?.classList.add('is-hidden'));
+    $('#app-check-update-btn')?.addEventListener('click', () => checkAppUpdate(true));
+    $('#app-rebuild-apk-btn')?.addEventListener('click', () => runHostAppUpdate('rebuild-apk'));
+    $('#app-restart-service-btn')?.addEventListener('click', () => runHostAppUpdate('restart-service'));
+    $('#signal-notify-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitSignalNotify();
+    });
+
+    // Bolt Demo Quick-Fill & Inline Preview Drawer
+    $('#bolt-demo-presets')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-bolt-preset]');
+      if (btn) applyBoltDemoPreset(btn.dataset.boltPreset);
+    });
+    $('#bolt-preview-close')?.addEventListener('click', () => {
+      $('#bolt-inline-preview-card')?.classList.add('is-hidden');
+    });
+    $$('[data-bolt-prev-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => setBoltInlinePreviewMode(btn.dataset.boltPrevMode));
     });
     $('#bot-memory-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -3172,6 +3304,8 @@
       }
     });
     $('#bolt-sites-list')?.addEventListener('click', (e) => {
+      const prevBtn = e.target.closest('[data-bolt-inline-preview]');
+      if (prevBtn) return openBoltInlinePreview(prevBtn.dataset.boltInlinePreview, 'desktop');
       const depBtn = e.target.closest('[data-bolt-deploy]');
       if (depBtn) return deployBoltSite(depBtn.dataset.boltDeploy, depBtn);
       const botBtn = e.target.closest('[data-bolt-open-bot]');
@@ -3396,6 +3530,7 @@
           domain: ($('#bot-new-domain')?.value || '').trim(),
           project_path: ($('#bot-new-path')?.value || '').trim(),
           default_engine: $('#bot-new-engine')?.value || 'hermes',
+          default_model: ($('#bot-new-model')?.value || '').trim(),
           tagline: ($('#bot-new-tagline')?.value || '').trim(),
           initial_memory: ($('#bot-new-memory')?.value || '').trim()
         }
@@ -3611,7 +3746,8 @@
         <div class="list-card-sub">${escapeHtml(s.tagline || s.city || '')}</div>
         ${s.live_url ? `<a class="site-url" href="${escapeHtml(s.live_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.live_url)}</a>` : ''}
         <div class="bolt-site-actions">
-          <a class="ghost-btn ghost-btn--sm" href="${escapeHtml(s.preview_url)}" target="_blank" rel="noopener noreferrer">Preview</a>
+          <button type="button" class="ghost-btn ghost-btn--sm" data-bolt-inline-preview="${escapeHtml(s.slug)}">Live Preview</button>
+          <a class="ghost-btn ghost-btn--sm" href="${escapeHtml(s.preview_url)}" target="_blank" rel="noopener noreferrer">Tab</a>
           ${s.has_flyer ? `<a class="ghost-btn ghost-btn--sm" href="${escapeHtml(s.flyer_url)}" target="_blank" rel="noopener noreferrer">Flyer</a>` : ''}
           <button type="button" class="btn-primary" style="padding:6px 12px;font-size:12px;" data-bolt-deploy="${escapeHtml(s.slug)}">${s.live_url ? 'Redeploy Netlify' : 'Deploy Netlify'}</button>
           ${s.bot_id ? `<button type="button" class="ghost-btn ghost-btn--sm" data-bolt-open-bot="${escapeHtml(s.bot_id)}">Chat Bot</button>` : ''}
@@ -3760,6 +3896,445 @@
     }
   }
 
+  // --------------------------------------------------------------------------
+  // v1.6.0 Tool Enhancements: OTA Self-Update, AGY Helpers, Signal, Cove Ping,
+  // Bolt Presets + Inline Preview, Convos Bot Promote, AI X Draft
+  // --------------------------------------------------------------------------
+
+  window.__zothUpdateProgress = (pct, status) => {
+    const wrap = $('#ota-progress-wrap');
+    const fill = $('#ota-progress-fill');
+    const label = $('#ota-progress-label');
+    if (wrap) wrap.classList.remove('is-hidden');
+    if (fill && Number.isFinite(pct) && pct >= 0) fill.style.width = `${Math.min(100, pct)}%`;
+    if (label) label.textContent = status || '';
+    if (pct < 0 && status) toast(status);
+  };
+
+  async function checkAppUpdate(showToast = false) {
+    try {
+      const info = await apiJson('/api/app/version');
+      state.appVersionInfo = info;
+      const isNative = Boolean(window.ZothNative);
+      const installedName = isNative && typeof window.ZothNative.getAppVersion === 'function'
+        ? String(window.ZothNative.getAppVersion())
+        : (info.server_version || '1.6.0');
+      const installedCode = isNative && typeof window.ZothNative.getAppVersionCode === 'function'
+        ? Number(window.ZothNative.getAppVersionCode())
+        : Number(info.apk_version_code || 0);
+      const latestCode = Number(info.apk_version_code || 0);
+      const hasApkUpdate = isNative && latestCode > installedCode && Boolean(info.apk_available);
+
+      const pill = $('#app-update-pill');
+      if (pill) {
+        pill.textContent = hasApkUpdate ? `UPDATE v${info.apk_version}` : `v${info.server_version}`;
+        pill.className = `status-pill ${hasApkUpdate ? 'is-warn' : 'is-ok'}`;
+      }
+
+      const meta = $('#app-update-meta');
+      if (meta) {
+        const sizeMb = info.apk_size_bytes ? `${(info.apk_size_bytes / (1024 * 1024)).toFixed(1)} MB` : '—';
+        meta.innerHTML = [
+          `<span>Installed: <strong>${escapeHtml(isNative ? `Android v${installedName} (code ${installedCode})` : `Web Deck v${info.server_version}`)}</strong></span>`,
+          `<span>Host Latest: <strong>v${escapeHtml(info.apk_version)} (code ${latestCode})</strong></span>`,
+          `<span>APK: ${escapeHtml(sizeMb)} · ${escapeHtml(info.git_commit || 'local')}</span>`
+        ].join('');
+      }
+
+      const dlLink = $('#apk-download-link');
+      if (dlLink && info.apk_url) {
+        dlLink.href = info.apk_url;
+        dlLink.setAttribute('download', info.apk_filename || 'zoth-bot-os.apk');
+        dlLink.textContent = `Download Android APK v${info.apk_version}`;
+      }
+
+      const banner = $('#app-update-banner');
+      const bannerTxt = $('#app-update-banner-text');
+      if (banner && bannerTxt) {
+        if (hasApkUpdate) {
+          bannerTxt.textContent = `Zoth Bot OS v${info.apk_version} (code ${latestCode}) is ready — tap Update Now to install OTA.`;
+          banner.classList.remove('is-hidden');
+        } else {
+          banner.classList.add('is-hidden');
+        }
+      }
+
+      if (showToast) {
+        toast(hasApkUpdate ? `Update available: v${info.apk_version}` : `Up to date (v${info.server_version})`);
+      }
+    } catch (err) {
+      if (showToast) toast(`Update check failed: ${err.message}`);
+    }
+  }
+
+  async function triggerInAppUpdate() {
+    if (!state.appVersionInfo) await checkAppUpdate(false);
+    const info = state.appVersionInfo;
+    const isNative = Boolean(window.ZothNative);
+
+    if (isNative && typeof window.ZothNative.installApkUpdate === 'function' && info?.apk_url) {
+      window.__zothUpdateProgress(6, `Starting OTA download for v${info.apk_version}…`);
+      window.ZothNative.installApkUpdate(info.apk_url);
+      toast(`Downloading Zoth Bot OS v${info.apk_version} APK…`);
+      return;
+    }
+
+    // Older APK without native OTA bridge -> direct APK download link
+    if (isNative && info?.apk_url) {
+      toast(`Downloading v${info.apk_version} APK — tap file to install update`);
+      window.location.href = info.apk_url;
+      return;
+    }
+
+    // Web / PWA: flush Service Worker caches & reload fresh bundle
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update()));
+      }
+      toast('Web cache refreshed — reloading latest Zoth Bot OS…');
+      setTimeout(() => window.location.reload(), 450);
+    } catch {
+      window.location.reload();
+    }
+  }
+
+  async function runHostAppUpdate(action) {
+    const out = $('#app-update-result');
+    if (out) {
+      out.className = 'inline-result';
+      out.textContent = action === 'rebuild-apk'
+        ? 'Rebuilding Android APK via Gradle on host (15–30s)…'
+        : 'Restarting Zoth Bot OS service cleanly…';
+    }
+    try {
+      const res = await apiJson('/api/app/update', { method: 'POST', body: { action } });
+      if (out) {
+        out.className = 'inline-result is-ok';
+        out.textContent = `✓ ${res.message || action + ' complete'}`;
+      }
+      toast(res.message || 'Host update complete');
+      await checkAppUpdate(false);
+      if (action === 'restart-service') {
+        setTimeout(() => window.location.reload(), 2500);
+      }
+    } catch (err) {
+      if (out) {
+        out.className = 'inline-result is-err';
+        out.textContent = `Update failed: ${err.message}`;
+      }
+      toast(`Host update failed: ${err.message}`);
+    }
+  }
+
+  async function submitSignalNotify() {
+    const inp = $('#signal-notify-input');
+    const out = $('#signal-notify-result');
+    const btn = $('#signal-notify-btn');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiJson('/api/signal/notify', { method: 'POST', body: { text } });
+      if (inp) inp.value = '';
+      if (out) {
+        out.className = 'inline-result is-ok';
+        out.textContent = `✓ Delivered to Signal (${res.recipient || 'your phone'})`;
+      }
+      toast('Signal message delivered');
+    } catch (err) {
+      if (out) {
+        out.className = 'inline-result is-err';
+        out.textContent = `Signal failed: ${err.message}`;
+      }
+      toast(`Signal send failed: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function handleChatMessageAction(e) {
+    const copyBtn = e.target.closest('[data-msg-copy]');
+    if (copyBtn) {
+      const msg = state.messages.find((m) => m.id === copyBtn.dataset.msgCopy);
+      if (msg?.text) copyText(msg.text, 'Reply copied');
+      return;
+    }
+    const sigBtn = e.target.closest('[data-msg-signal]');
+    if (sigBtn) {
+      const msg = state.messages.find((m) => m.id === sigBtn.dataset.msgSignal);
+      if (!msg?.text) return;
+      sigBtn.disabled = true;
+      try {
+        await apiJson('/api/signal/notify', {
+          method: 'POST',
+          body: { text: `[Zoth Bot · ${(msg.engine || state.engine).toUpperCase()}]\n${msg.text.slice(0, 1200)}` }
+        });
+        toast('Sent reply to Signal');
+      } catch (err) {
+        toast(`Signal failed: ${err.message}`);
+      } finally {
+        sigBtn.disabled = false;
+      }
+      return;
+    }
+    const memBtn = e.target.closest('[data-msg-save-mem]');
+    if (memBtn && state.activeBotId) {
+      const msg = state.messages.find((m) => m.id === memBtn.dataset.msgSaveMem);
+      if (!msg?.text) return;
+      try {
+        await apiJson(`/api/bots/${encodeURIComponent(state.activeBotId)}/memories`, {
+          method: 'POST',
+          body: { content: msg.text.slice(0, 600), kind: 'decision', pinned: true, source: 'chat-pin' }
+        });
+        loadBots(false);
+        toast('Pinned reply to active Project Bot memory');
+      } catch (err) {
+        toast(`Save memory failed: ${err.message}`);
+      }
+    }
+  }
+
+  async function promoteAllScannedProjects() {
+    const missing = (lastScannedProjects || []).filter((p) => !p.already_bot);
+    if (!missing.length) {
+      toast('All detected workspace projects already have bots');
+      return;
+    }
+    let created = 0;
+    for (const proj of missing) {
+      try {
+        await apiJson('/api/bots', {
+          method: 'POST',
+          body: {
+            id: proj.id,
+            name: proj.name,
+            tagline: proj.tagline,
+            project_path: proj.project_path,
+            domain: proj.domain,
+            color: proj.color,
+            accent_color: proj.accent_color,
+            auto_created: true,
+            initial_memory: `Batch-promoted from workspace scan (${proj.project_path}).`
+          }
+        });
+        created++;
+      } catch {}
+    }
+    await loadBots(false);
+    scanWorkspaceForBots();
+    toast(`Created ${created} Project Bot(s)`);
+  }
+
+  function exportSelectedBotMarkdown() {
+    const b = state.selectedBotDetail;
+    if (!b) return;
+    const lines = [
+      `# ${b.name} (${b.memory_tag})`,
+      '',
+      `- **Engine**: ${(b.default_engine || 'hermes').toUpperCase()}`,
+      b.default_model ? `- **Model**: \`${b.default_model}\`` : null,
+      b.domain ? `- **Domain**: https://${b.domain}/` : null,
+      b.project_path ? `- **Workspace**: \`${b.project_path}\`` : null,
+      b.tagline ? `- **Scope**: ${b.tagline}` : null,
+      '',
+      '## Tagged Memories',
+      ''
+    ].filter((x) => x !== null);
+    (b.memories || []).forEach((m) => {
+      lines.push(`- ${m.pinned ? '**[PIN]** ' : ''}(${m.kind || 'fact'}) ${m.content || ''}`);
+    });
+    const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${b.id}-briefing.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Exported ${b.id}-briefing.md`);
+  }
+
+  async function promoteSelectedConvoToBot() {
+    if (!state.selectedConvo) return;
+    const title = (state.selectedConvo.title || 'Project Thread').slice(0, 48);
+    try {
+      const res = await apiJson('/api/bots', {
+        method: 'POST',
+        body: {
+          name: title,
+          tagline: `Promoted from Chronicle Vault (${state.selectedConvo.family.toUpperCase()})`,
+          default_engine: state.selectedConvo.family === 'agy' ? 'agy' : 'hermes',
+          auto_created: false,
+          initial_memory: `Seeded from Chronicle Vault session ${state.selectedConvo.id} (${title}).`
+        }
+      });
+      await loadBots(false);
+      if (res.bot?.id) {
+        switchTab('bots');
+        selectBotDetail(res.bot.id);
+      }
+      toast(`Created Project Bot: ${res.bot?.name || title}`);
+    } catch (err) {
+      toast(`Promote failed: ${err.message}`);
+    }
+  }
+
+  async function draftXPostWithAgy() {
+    const inp = $('#x-direct-text');
+    const btn = $('#x-direct-ai-draft-btn');
+    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v1.6.0 with all 27 Antigravity models, Local Business 1-Shot Netlify sites, and 1-tap Android OTA updates';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Drafting…';
+    }
+    try {
+      const run = await apiJson('/api/chat/run', {
+        method: 'POST',
+        body: {
+          engine: 'agy',
+          model: 'gemini-3.8-flash-high',
+          auto_bot: false,
+          prompt: `Write ONE crisp, concrete X post under 260 characters (no marketing hype words, no quotes around the post, no preamble) based on this idea:\n${seed}`
+        }
+      });
+      if (!run.job_id) throw new Error('No job_id returned');
+      let draft = '';
+      await new Promise((resolve, reject) => {
+        const es = new EventSource(`/api/chat/stream/${encodeURIComponent(run.job_id)}`);
+        const finish = () => { es.close(); resolve(); };
+        es.addEventListener('chunk', (e) => {
+          try { draft += JSON.parse(e.data).text || ''; } catch {}
+        });
+        es.addEventListener('error', (e) => {
+          es.close();
+          reject(new Error('AGY draft stream failed'));
+        });
+        es.addEventListener('done', finish);
+      });
+      const cleaned = draft.trim().replace(/^["']|["']$/g, '').slice(0, 278);
+      if (cleaned && inp) {
+        inp.value = cleaned;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        toast('AGY drafted X post');
+      }
+    } catch (err) {
+      toast(`AI Draft failed: ${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '⚡ AI Draft (AGY)';
+      }
+    }
+  }
+
+  async function pingCoveLiveSite(url, btnEl) {
+    if (!url || !btnEl) return;
+    btnEl.disabled = true;
+    btnEl.textContent = '…';
+    try {
+      const res = await apiJson('/api/cove/ping', { method: 'POST', body: { url } });
+      btnEl.textContent = res.http_status ? `${res.http_status} · ${Math.round(res.latency_ms || 0)}ms` : 'ERR';
+      toast(res.ok ? `${url} → HTTP ${res.http_status} (${res.latency_ms}ms)` : `${url} check failed`);
+    } catch (err) {
+      btnEl.textContent = 'ERR';
+      toast(`Ping failed: ${err.message}`);
+    } finally {
+      btnEl.disabled = false;
+    }
+  }
+
+  const BOLT_DEMO_PRESETS = {
+    'auto-spa': {
+      companyName: 'Harborline Auto Spa',
+      category: 'automotive',
+      tagline: 'Mobile ceramic coatings & showroom detailing across Virginia Beach.',
+      primary: '#0E4B39',
+      accent: '#D6A24A',
+      style: 'editorial-light',
+      neighborhoods: 'Town Center, Great Neck, Hilltop, Shore Drive',
+      services: 'Full Interior + Exterior Detail | 195 | Foam decon wash, clay bar & SiO2 sealant\nSingle-Stage Paint Correction | 425 | Machine polish restoring mirror depth\n3-Year Ceramic Shield | 695 | Hydrophobic UV armor with warranty'
+    },
+    'coastal-hvac': {
+      companyName: 'Atlantic Breeze HVAC',
+      category: 'trades',
+      tagline: 'Same-day coastal heating, AC repair & salt-air coil protection.',
+      primary: '#123A6F',
+      accent: '#E85D3F',
+      style: 'coastal-sand',
+      neighborhoods: 'Oceanfront, Kempsville, Red Mill, Sandbridge',
+      services: 'Priority AC Diagnostic | 89 | Full system check with upfront flat-rate quote\nCoastal Anti-Corrosion Tune-Up | 165 | Coil wash, capacitor & airflow test\nHigh-SEER Heat Pump Install | 4850 | Turnkey replacement with 10-year warranty'
+    },
+    'espresso-cafe': {
+      companyName: 'Salt & Ember Roasters',
+      category: 'hospitality',
+      tagline: 'Small-batch coastal espresso bar & sourdough bakery near Town Center.',
+      primary: '#2D211B',
+      accent: '#C8643C',
+      style: 'coastal-sand',
+      neighborhoods: 'Town Center, ViBe District, Chic\'s Beach, Baylake',
+      services: 'Morning Office Coffee Box | 38 | 96oz single-origin roast + cups & oat milk\nArtisan Pastry Platter | 54 | 12 laminated croissants & seasonal galettes\nPrivate Espresso Cart Catering | 395 | Barista-staffed mobile espresso bar'
+    },
+    'home-valet': {
+      companyName: 'Tidewater Curb & Wash',
+      category: 'home-services',
+      tagline: 'Weekly bin valet, hot-water sanitization & paver soft-wash.',
+      primary: '#14171F',
+      accent: '#D4AF37',
+      style: 'obsidian-noir',
+      neighborhoods: 'Great Neck, Thoroughgood, Little Neck, Bay Colony',
+      services: 'Monthly Curbside Bin Valet | 55 | Roll-out, return & lid sanitize\n190F Hydro-Scrub Clean | 45 | Odor-free enzymatic bin wash\nDriveway & Paver Refresh | 240 | Surface wash & edge rinse'
+    }
+  };
+
+  function applyBoltDemoPreset(key) {
+    const p = BOLT_DEMO_PRESETS[key];
+    if (!p) return;
+    if ($('#bolt-company-name')) $('#bolt-company-name').value = p.companyName;
+    if ($('#bolt-category')) $('#bolt-category').value = p.category;
+    if ($('#bolt-tagline')) $('#bolt-tagline').value = p.tagline;
+    if ($('#bolt-primary-picker')) $('#bolt-primary-picker').value = p.primary;
+    if ($('#bolt-primary-hex')) $('#bolt-primary-hex').value = p.primary;
+    if ($('#bolt-accent-picker')) $('#bolt-accent-picker').value = p.accent;
+    if ($('#bolt-accent-hex')) $('#bolt-accent-hex').value = p.accent;
+    if ($('#bolt-hero-style')) $('#bolt-hero-style').value = p.style;
+    if ($('#bolt-neighborhoods')) $('#bolt-neighborhoods').value = p.neighborhoods;
+    if ($('#bolt-services')) $('#bolt-services').value = p.services;
+    toast(`Loaded preset: ${p.companyName}`);
+  }
+
+  function openBoltInlinePreview(slug, mode = 'desktop') {
+    const site = (state.boltSites || []).find((s) => s.slug === slug);
+    if (!site) return;
+    state.boltPreviewSite = site;
+    const card = $('#bolt-inline-preview-card');
+    if (card) card.classList.remove('is-hidden');
+    if ($('#bolt-preview-title')) $('#bolt-preview-title').textContent = site.companyName || slug;
+    if ($('#bolt-preview-eyebrow')) $('#bolt-preview-eyebrow').textContent = `LIVE SITE SANDBOX · ${slug}`;
+    setBoltInlinePreviewMode(mode);
+    card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function setBoltInlinePreviewMode(mode) {
+    const site = state.boltPreviewSite;
+    if (!site) return;
+    state.boltPreviewMode = mode || 'desktop';
+    $$('[data-bolt-prev-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.boltPrevMode === state.boltPreviewMode));
+    const iframe = $('#bolt-preview-iframe');
+    const openTab = $('#bolt-preview-open-tab');
+    const url = state.boltPreviewMode === 'flyer' && site.has_flyer ? site.flyer_url : site.preview_url;
+    if (iframe) {
+      iframe.classList.toggle('is-mobile', state.boltPreviewMode === 'mobile');
+      if (iframe.getAttribute('src') !== url) iframe.src = url;
+    }
+    if (openTab) openTab.href = url;
+  }
+
   function init() {
     if (navigator.userAgent.includes('ZothBotOS-Android') || Boolean(window.ZothNative)) {
       document.body.classList.add('is-android-shell');
@@ -3775,6 +4350,7 @@
     loadBots(false);
     loadThreads(true);
     loadSystemStatus();
+    checkAppUpdate(false);
     registerServiceWorker();
   }
 

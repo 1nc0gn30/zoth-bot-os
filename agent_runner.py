@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-Zoth Bot OS — Streaming Agent Runner
+Zoth Bot OS — Streaming Agent Runner (v1.6.0)
 Manages asynchronous subprocess execution for Hermes, AGY, and Cove engines
-with thread-safe SSE event replay/streaming, NDJSON parsing, and clean kill/stop.
+with thread-safe SSE event replay/streaming, full AGY step_update NDJSON parsing,
+smart effort-suffix conflict resolution, Hermes deduplication, and clean kill/stop.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import shutil
 import subprocess
@@ -23,6 +25,9 @@ HERMES_BIN = os.environ.get("ZOTH_HERMES_BIN", "/home/zoth/.local/bin/hermes")
 AGY_BIN = os.environ.get("ZOTH_AGY_BIN", "/home/zoth/.local/bin/agy")
 MAX_JOBS_RETAINED = 100
 
+_EFFORT_SUFFIX_RE = re.compile(r"-(low|medium|high|xhigh|max)$", re.IGNORECASE)
+_HERMES_SESSION_LINE_RE = re.compile(r"^(?:Session|session_id)\s*:\s*(\S+)\s*$")
+
 
 def _test_mode_enabled() -> bool:
     return os.environ.get("ZOTH_BOT_TEST_MODE", "").strip().lower() in {"1", "true", "yes"}
@@ -36,6 +41,57 @@ def _safe_import_cove_bridge() -> Any | None:
         return None
 
 
+def _safe_import_model_registry() -> Any | None:
+    try:
+        import model_registry  # type: ignore
+        return model_registry
+    except Exception:
+        return None
+
+
+def resolve_agy_model_and_effort(model: str, effort: str) -> tuple[str, str]:
+    """
+    Resolve AGY model ID + --effort cleanly so `agy` NEVER crashes with:
+      `--model <id> conflicts with --effort=<tier>`
+
+    Rules:
+      - If effort is empty or 'auto': keep `model` untouched and omit `--effort`.
+      - If `model` already ends in -(low|medium|high|xhigh|max):
+          * If requested effort matches the suffix -> keep `model`, omit `--effort`.
+          * If a sibling variant `<base>-<effort>` exists in the AGY model catalog -> switch
+            to `<base>-<effort>` and omit `--effort`.
+          * Otherwise keep `model` and omit `--effort` so AGY never errors.
+      - If `model` has NO effort suffix (e.g. `gemini-pro-orchestrator` or empty):
+          * Pass `--effort <effort>` when effort is in {low, medium, high, xhigh, max}.
+    """
+    m = (model or "").strip()
+    eff = (effort or "").strip().lower()
+    if eff in {"", "auto", "default"}:
+        return m, ""
+    if eff not in {"low", "medium", "high", "xhigh", "max"}:
+        return m, ""
+
+    match = _EFFORT_SUFFIX_RE.search(m)
+    if match:
+        built_in = match.group(1).lower()
+        if built_in == eff:
+            return m, ""
+        candidate = f"{m[:match.start()]}-{eff}"
+        reg = _safe_import_model_registry()
+        if reg is not None:
+            try:
+                catalog = reg.get_models_payload()
+                known_ids = {item["id"] for item in (catalog.get("agy") or []) if isinstance(item, dict)}
+                if candidate in known_ids:
+                    return candidate, ""
+            except Exception:
+                pass
+        # Never send a conflicting --effort alongside a suffixed model ID
+        return m, ""
+
+    return m, eff
+
+
 @dataclass
 class AgentJob:
     job_id: str
@@ -43,6 +99,10 @@ class AgentJob:
     model: str
     provider: str = ""
     effort: str = ""
+    mode: str = ""
+    sandbox: bool = False
+    auto_approve: bool = True
+    add_dirs: list[str] = field(default_factory=list)
     session_id: str = ""
     image_path: str = ""
     prompt_preview: str = ""
@@ -51,7 +111,9 @@ class AgentJob:
     finished_at: float | None = None
     return_code: int | None = None
     resolved_session_id: str = ""
+    usage: dict[str, Any] = field(default_factory=dict)
     events: list[dict[str, Any]] = field(default_factory=list)
+    _streamed_text: bool = field(default=False, repr=False)
     _cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
     _proc: subprocess.Popen[str] | None = field(default=None, repr=False)
     _cancel_requested: bool = field(default=False, repr=False)
@@ -89,6 +151,8 @@ class AgentJob:
                 "status": status,
                 "return_code": return_code,
                 "session_id": self.resolved_session_id or self.session_id,
+                "usage": self.usage,
+                "duration_sec": round(self.finished_at - self.created_at, 2),
             })
             if self._on_complete is not None and status == "completed":
                 callback = self._on_complete
@@ -112,12 +176,16 @@ class AgentJob:
             "model": self.model,
             "provider": self.provider,
             "effort": self.effort,
+            "mode": self.mode,
+            "sandbox": self.sandbox,
+            "auto_approve": self.auto_approve,
             "session_id": self.resolved_session_id or self.session_id,
             "prompt_preview": self.prompt_preview,
             "status": self.status,
             "created_at": self.created_at,
             "finished_at": self.finished_at,
             "return_code": self.return_code,
+            "usage": self.usage,
             "event_count": len(self.events),
         }
 
@@ -155,6 +223,10 @@ class AgentRunner:
         model: str = "",
         provider: str = "",
         effort: str = "",
+        mode: str = "",
+        sandbox: bool = False,
+        auto_approve: bool = True,
+        add_dirs: list[str] | None = None,
         session_id: str = "",
         image_path: str = "",
         cwd: str | None = None,
@@ -166,6 +238,12 @@ class AgentRunner:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string")
 
+        clean_mode = (mode or "").strip().lower()
+        if clean_mode not in {"", "accept-edits", "plan"}:
+            clean_mode = ""
+
+        clean_dirs = [str(d).strip() for d in (add_dirs or []) if str(d).strip()]
+
         job_id = uuid.uuid4().hex[:12]
         job = AgentJob(
             job_id=job_id,
@@ -173,6 +251,10 @@ class AgentRunner:
             model=(model or "").strip(),
             provider=(provider or "").strip(),
             effort=(effort or "").strip(),
+            mode=clean_mode,
+            sandbox=bool(sandbox),
+            auto_approve=bool(auto_approve),
+            add_dirs=clean_dirs,
             session_id=(session_id or "").strip(),
             image_path=(image_path or "").strip(),
             prompt_preview=prompt.strip()[:140],
@@ -284,6 +366,7 @@ class AgentRunner:
             job.emit("chunk", {"text": chunk})
             time.sleep(0.03)
         job.resolved_session_id = job.session_id or f"test-{job.job_id}"
+        job.usage = {"input_tokens": 42, "output_tokens": 18, "total_tokens": 60}
         job.mark_finished("completed", return_code=0)
 
     def _resolve_cove_execution(self, job: AgentJob, prompt: str) -> tuple[str, str, str]:
@@ -301,7 +384,6 @@ class AgentRunner:
             except Exception as exc:
                 job.emit("status", {"status": "running", "message": f"Cove bridge warning: {exc}"})
 
-        # Parse optional cove: model prefixes like cove:gemini-3.8-flash-high or cove:hermes:model
         backend_engine = "agy"
         backend_model = job.model
         if backend_model.startswith("cove:hermes:"):
@@ -310,7 +392,6 @@ class AgentRunner:
         elif backend_model.startswith("cove:"):
             backend_model = backend_model[len("cove:"):]
 
-        # Fallback to hermes if agy binary is unavailable
         if backend_engine == "agy" and not (Path(AGY_BIN).exists() or shutil.which("agy")):
             backend_engine = "hermes"
 
@@ -322,6 +403,10 @@ class AgentRunner:
         model: str,
         provider: str,
         effort: str,
+        mode: str,
+        sandbox: bool,
+        auto_approve: bool,
+        add_dirs: list[str],
         session_id: str,
         image_path: str,
         prompt: str,
@@ -332,9 +417,9 @@ class AgentRunner:
             cmd = [binary, "chat", "--query-file", "-", "--oneshot", "--format", "stream-json"]
             if model:
                 cmd.extend(["-m", model])
-            if provider:
+            if provider and provider not in {"agy", "cove"}:
                 cmd.extend(["--provider", provider])
-            if effort:
+            if effort and effort not in {"auto", "default"}:
                 cmd.extend(["--reasoning", effort])
             if session_id:
                 cmd.extend(["--resume", session_id])
@@ -344,11 +429,26 @@ class AgentRunner:
 
         if engine == "agy":
             binary = AGY_BIN if Path(AGY_BIN).exists() else (shutil.which("agy") or AGY_BIN)
-            cmd = [binary, "-p", prompt, "--output-format", "stream-json"]
-            if model:
-                cmd.extend(["--model", model])
-            if effort:
-                cmd.extend(["--effort", effort])
+            resolved_model, resolved_effort = resolve_agy_model_and_effort(model, effort)
+            effective_prompt = prompt
+            if image_path and Path(image_path).is_file():
+                effective_prompt = f"[Attached local file: {image_path}]\n\n{prompt}"
+
+            cmd = [binary, "-p", effective_prompt, "--output-format", "stream-json"]
+            if resolved_model:
+                cmd.extend(["--model", resolved_model])
+            if resolved_effort:
+                cmd.extend(["--effort", resolved_effort])
+            if mode in {"accept-edits", "plan"}:
+                cmd.extend(["--mode", mode])
+            if auto_approve and mode != "plan":
+                cmd.append("--dangerously-skip-permissions")
+            if sandbox:
+                cmd.append("--sandbox")
+            for extra_dir in add_dirs:
+                expanded = str(Path(extra_dir).expanduser())
+                if Path(expanded).is_dir():
+                    cmd.extend(["--add-dir", expanded])
             if session_id:
                 cmd.extend(["--conversation", session_id])
             return cmd, None
@@ -359,18 +459,31 @@ class AgentRunner:
         stripped = line.strip()
         if not stripped:
             return
+
+        # Filter out Hermes CLI plain-text session banner lines (capture ID silently)
+        sess_match = _HERMES_SESSION_LINE_RE.match(stripped)
+        if sess_match:
+            job.resolved_session_id = sess_match.group(1).strip()
+            return
+
+        # Ignore benign AGY CLI warnings printed to stdout
+        if stripped.startswith("warning:"):
+            job.emit("status", {"status": "warning", "message": stripped[:240]})
+            return
+
         try:
             obj = json.loads(stripped)
         except json.JSONDecodeError:
-            # Plain-text fallback
+            job._streamed_text = True
             job.emit("chunk", {"text": line})
             return
 
         if not isinstance(obj, dict):
+            job._streamed_text = True
             job.emit("chunk", {"text": str(obj)})
             return
 
-        # Capture session/conversation IDs if reported
+        # Capture session/conversation IDs if reported at top level or nested
         for key in ("session_id", "conversation_id", "conversationId"):
             val = obj.get(key)
             if isinstance(val, str) and val.strip():
@@ -378,7 +491,79 @@ class AgentRunner:
 
         ev_type = str(obj.get("type") or obj.get("event") or "").lower()
 
-        # Tool events (Hermes & AGY stream-json formats)
+        # --- AGY CLI native stream-json schema (`init`, `step_update`, `result`) ---
+        if ev_type == "init" and isinstance(obj.get("init"), dict):
+            init_info = obj["init"]
+            if init_info.get("model"):
+                job.model = str(init_info["model"])
+            job.emit("status", {
+                "status": "init",
+                "model": job.model,
+                "cwd": str(init_info.get("cwd") or ""),
+                "session_id": job.resolved_session_id,
+            })
+            return
+
+        if ev_type == "step_update" and isinstance(obj.get("step_update"), dict):
+            su = obj["step_update"]
+            cid = su.get("conversation_id")
+            if isinstance(cid, str) and cid.strip():
+                job.resolved_session_id = cid.strip()
+            if isinstance(su.get("usage"), dict):
+                job.usage = su["usage"]
+
+            step_type = str(su.get("step_type") or "").lower()
+            state_str = str(su.get("state") or "").lower()
+
+            text_delta = su.get("text_delta")
+            if isinstance(text_delta, str) and text_delta:
+                job._streamed_text = True
+                job.emit("chunk", {"text": text_delta})
+                return
+
+            if step_type in {"user_input", "agent_response", ""}:
+                return
+
+            # Emit real AGY tool/action badges (run_command, view_file, search_web, etc.)
+            tool_name = str(su.get("tool_name") or su.get("name") or step_type)
+            detail = str(su.get("summary") or su.get("title") or state_str or step_type)[:200]
+            job.emit("tool", {
+                "name": tool_name,
+                "status": "done" if state_str in {"done", "completed", "ok"} else "running",
+                "detail": detail,
+                "raw_type": step_type,
+            })
+            return
+
+        if ev_type == "result":
+            # AGY nested result object
+            nested_res = obj.get("result")
+            if isinstance(nested_res, dict):
+                cid = nested_res.get("conversation_id")
+                if isinstance(cid, str) and cid.strip():
+                    job.resolved_session_id = cid.strip()
+                if isinstance(nested_res.get("usage"), dict):
+                    job.usage = nested_res["usage"]
+                res_status = str(nested_res.get("status") or "").upper()
+                if res_status == "ERROR" or nested_res.get("error"):
+                    job.emit("error", {"message": str(nested_res.get("error") or "AGY returned an error")})
+                    return
+                resp_text = nested_res.get("response")
+                if isinstance(resp_text, str) and resp_text and not job._streamed_text:
+                    job._streamed_text = True
+                    job.emit("chunk", {"text": resp_text})
+                return
+
+            # Hermes final result event: {"type": "result", "text": "...", "tokens": {...}}
+            if isinstance(obj.get("tokens"), dict):
+                job.usage = obj["tokens"]
+            final_text = obj.get("text")
+            if isinstance(final_text, str) and final_text and not job._streamed_text:
+                job._streamed_text = True
+                job.emit("chunk", {"text": final_text})
+            return
+
+        # --- Generic / Hermes tool events ---
         if ev_type in {"tool", "tool_call", "tool_use", "tool_start", "tool_result", "tool_end"}:
             tool_name = (
                 obj.get("tool")
@@ -407,27 +592,26 @@ class AgentRunner:
         # Text / delta / assistant content extraction
         text = self._extract_text(obj)
         if text:
+            job._streamed_text = True
             job.emit("chunk", {"text": text})
             return
 
         # Status / lifecycle events
-        if ev_type in {"status", "init", "system", "start", "thinking", "progress", "result"}:
-            msg = obj.get("message") or obj.get("status") or ev_type
+        if ev_type in {"status", "system", "start", "thinking", "progress"}:
+            msg = obj.get("message") or obj.get("status") or obj.get("subtype") or ev_type
             job.emit("status", {"status": ev_type, "message": str(msg)[:240]})
 
     @staticmethod
     def _extract_text(obj: dict[str, Any]) -> str:
-        # Direct fields used by stream-json formats
-        for key in ("delta", "text", "content", "chunk", "output", "response", "result"):
+        for key in ("text_delta", "delta", "text", "content", "chunk", "output", "response"):
             val = obj.get(key)
             if isinstance(val, str) and val:
                 return val
             if isinstance(val, dict):
-                nested = val.get("text") or val.get("content")
+                nested = val.get("text_delta") or val.get("text") or val.get("content")
                 if isinstance(nested, str) and nested:
                     return nested
 
-        # Message-wrapped blocks (Anthropic/AGY/OpenAI style)
         msg = obj.get("message")
         if isinstance(msg, dict):
             content = msg.get("content")
@@ -442,7 +626,6 @@ class AgentRunner:
                 if parts:
                     return "".join(parts)
 
-        # Choices delta (OpenAI-compatible stream chunks)
         choices = obj.get("choices")
         if isinstance(choices, list) and choices:
             first = choices[0]
@@ -474,6 +657,10 @@ class AgentRunner:
                 model=backend_model,
                 provider=job.provider if backend_engine == "hermes" else "",
                 effort=job.effort,
+                mode=job.mode,
+                sandbox=job.sandbox,
+                auto_approve=job.auto_approve,
+                add_dirs=job.add_dirs,
                 session_id=job.session_id,
                 image_path=job.image_path,
                 prompt=effective_prompt,
@@ -482,6 +669,10 @@ class AgentRunner:
             env = os.environ.copy()
             env.setdefault("PYTHONUNBUFFERED", "1")
             env.setdefault("NO_COLOR", "1")
+
+            resolved_cwd = str(Path(cwd).expanduser()) if cwd else str(Path.home())
+            if not Path(resolved_cwd).is_dir():
+                resolved_cwd = str(Path.home())
 
             proc = subprocess.Popen(
                 cmd,
@@ -492,7 +683,7 @@ class AgentRunner:
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,
-                cwd=cwd or str(Path.home()),
+                cwd=resolved_cwd,
                 env=env,
                 start_new_session=True,
             )
@@ -546,7 +737,6 @@ class AgentRunner:
             job.mark_finished("error", return_code=1, error=str(exc))
 
 
-# Singleton runner instance
 RUNNER = AgentRunner()
 
 

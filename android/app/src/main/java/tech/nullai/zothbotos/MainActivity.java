@@ -16,8 +16,10 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -53,7 +55,11 @@ import androidx.core.content.FileProvider;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -68,7 +74,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_AUTH_TOKEN = "auth_token";
     private static final String DEFAULT_SERVER_URL = "https://zothos.tailb0828c.ts.net:8190";
-    private static final String APP_VERSION_NAME = "1.5.1";
+    private static final String APP_VERSION_NAME = "1.6.0";
+    private static final int APP_VERSION_CODE = 8;
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
 
@@ -906,6 +913,127 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
+    private void emitUpdateProgress(int percent, String status) {
+        String safeStatus = status == null ? "" : status.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(window.__zothUpdateProgress){window.__zothUpdateProgress(" + percent + ", '" + safeStatus + "');}",
+                        null
+                );
+            }
+        });
+    }
+
+    private void downloadAndInstallApk(String rawUrl) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+            runOnUiThread(() -> {
+                Toast.makeText(
+                        this,
+                        "Allow 'Install unknown apps' for Zoth Bot OS, then tap Update again.",
+                        Toast.LENGTH_LONG
+                ).show();
+                try {
+                    Intent permIntent = new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())
+                    );
+                    startActivity(permIntent);
+                } catch (Exception ignored) {
+                    // Fallback to regular browser download if settings screen unavailable
+                }
+            });
+            emitUpdateProgress(-1, "Enable 'Install unknown apps' for Zoth Bot OS, then tap Update again.");
+            return;
+        }
+
+        String resolvedUrl = rawUrl != null ? rawUrl.trim() : "";
+        if (resolvedUrl.isEmpty()) {
+            emitUpdateProgress(-1, "Missing APK update URL.");
+            return;
+        }
+        if (resolvedUrl.startsWith("/")) {
+            String base = getServerUrl();
+            while (base.endsWith("/")) {
+                base = base.substring(0, base.length() - 1);
+            }
+            resolvedUrl = base + resolvedUrl;
+        }
+
+        final String finalUrl = resolvedUrl;
+        emitUpdateProgress(5, "Connecting to Zoth Bot OS host…");
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                File updatesDir = new File(getCacheDir(), "updates");
+                if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                    throw new IOException("Unable to create cache/updates directory");
+                }
+                File apkFile = new File(updatesDir, "zoth-bot-os-update.apk");
+
+                URL url = new URL(finalUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                String token = getAuthToken();
+                if (!TextUtils.isEmpty(token)) {
+                    conn.setRequestProperty("Authorization", "Bearer " + token);
+                    conn.setRequestProperty("X-Zoth-Token", token);
+                }
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    throw new IOException("APK download failed (HTTP " + code + ")");
+                }
+
+                long total = conn.getContentLengthLong();
+                long downloaded = 0L;
+                int lastPct = 5;
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(apkFile)) {
+                    byte[] buf = new byte[16384];
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                        downloaded += read;
+                        if (total > 0) {
+                            int pct = (int) Math.min(98, Math.max(8, (downloaded * 100L) / total));
+                            if (pct - lastPct >= 5) {
+                                lastPct = pct;
+                                emitUpdateProgress(pct, "Downloading update (" + pct + "%)…");
+                            }
+                        }
+                    }
+                    out.flush();
+                }
+
+                emitUpdateProgress(100, "Launching Android package installer…");
+                Uri apkUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        apkFile
+                );
+                runOnUiThread(() -> {
+                    try {
+                        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(installIntent);
+                    } catch (Exception ex) {
+                        Toast.makeText(MainActivity.this, "Install launch failed: " + ex.getMessage(), Toast.LENGTH_LONG).show();
+                        emitUpdateProgress(-1, "Installer launch failed: " + ex.getMessage());
+                    }
+                });
+            } catch (Exception ex) {
+                emitUpdateProgress(-1, "Update download failed: " + ex.getMessage());
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }, "zoth-apk-updater").start();
+    }
+
     public class ZothNativeBridge {
         @JavascriptInterface
         public String getAuthToken() {
@@ -930,6 +1058,24 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public String getAppVersion() {
             return APP_VERSION_NAME;
+        }
+
+        @JavascriptInterface
+        public int getAppVersionCode() {
+            return APP_VERSION_CODE;
+        }
+
+        @JavascriptInterface
+        public boolean canInstallPackages() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return getPackageManager().canRequestPackageInstalls();
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void installApkUpdate(String apkUrl) {
+            downloadAndInstallApk(apkUrl);
         }
     }
 }

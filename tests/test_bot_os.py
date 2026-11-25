@@ -87,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.5.1"
+    assert data["version"] == "1.6.0"
     assert "tailscale_url" in data
 
 
@@ -265,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.5.1"
+    assert data["version"] == "1.6.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -417,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "1.5.1"
+    assert data["version"] == "1.6.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -555,7 +555,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "1.5.1"
+    assert data["version"] == "1.6.0"
     ids = {m["id"] for m in data["macros"]}
     assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
 
@@ -764,3 +764,76 @@ def test_bolt_local_business_oneshot_factory_and_preview(
     for mid in ("bolt-status", "bots-summary"):
         mst, mdata = _http_json(live_server, "/api/macros/run", method="POST", body={"id": mid})
         assert mst == 200 and mdata["ok"] is True
+
+
+def test_agy_full_model_catalog_and_conflict_free_effort(live_server: str) -> None:
+    import agent_runner
+
+    st, data = _http_json(live_server, "/api/models")
+    assert st == 200
+    assert len(data["agy"]) >= 25
+    assert isinstance(data.get("agy_families"), dict)
+    assert "Gemini 4 Neon" in data["agy_families"]
+    assert isinstance(data.get("agy_options"), dict)
+
+    # Suffixed model + conflicting effort swaps to matching sibling variant with NO --effort flag
+    m1, e1 = agent_runner.resolve_agy_model_and_effort("claude-sonnet-5-5-high", "medium")
+    assert m1 == "claude-sonnet-5-5-medium"
+    assert e1 == ""
+
+    # Auto effort keeps exact model and omits --effort
+    m2, e2 = agent_runner.resolve_agy_model_and_effort("gemini-4-neon-high", "auto")
+    assert m2 == "gemini-4-neon-high"
+    assert e2 == ""
+
+    # Unsuffixed model passes --effort cleanly
+    m3, e3 = agent_runner.resolve_agy_model_and_effort("gemini-pro-orchestrator", "high")
+    assert m3 == "gemini-pro-orchestrator"
+    assert e3 == "high"
+
+    # Verify AGY step_update streaming + non-duplicated result + Hermes dedupe
+    runner = agent_runner.AgentRunner()
+    job_agy = agent_runner.AgentJob(job_id="t1", engine="agy", model="gemini-4-neon-high")
+    runner._handle_stream_line(
+        job_agy,
+        json.dumps({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_type": "agent_response", "text_delta": "Hello "}}),
+    )
+    runner._handle_stream_line(
+        job_agy,
+        json.dumps({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_type": "agent_response", "text_delta": "AGY"}}),
+    )
+    runner._handle_stream_line(
+        job_agy,
+        json.dumps({"event": "result", "result": {"conversation_id": "conv-123", "status": "SUCCESS", "response": "Hello AGY", "usage": {"total_tokens": 99}}}),
+    )
+    agy_chunks = "".join(ev["text"] for ev in job_agy.events if ev["type"] == "chunk")
+    assert agy_chunks == "Hello AGY"
+    assert job_agy.resolved_session_id == "conv-123"
+    assert job_agy.usage.get("total_tokens") == 99
+
+    job_h = agent_runner.AgentJob(job_id="t2", engine="hermes", model="gemini-3.8-flash-high")
+    runner._handle_stream_line(job_h, "Session: local-abc123")
+    runner._handle_stream_line(job_h, json.dumps({"type": "text", "text": "Ready."}))
+    runner._handle_stream_line(job_h, json.dumps({"type": "result", "session_id": "local-abc123", "text": "Ready."}))
+    h_chunks = "".join(ev["text"] for ev in job_h.events if ev["type"] == "chunk")
+    assert h_chunks == "Ready."
+    assert job_h.resolved_session_id == "local-abc123"
+
+
+def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
+    st, ver = _http_json(live_server, "/api/app/version")
+    assert st == 200
+    assert ver["ok"] is True
+    assert ver["server_version"] == "1.6.0"
+    assert ver["apk_version"] == "1.6.0"
+    assert ver["apk_version_code"] == 8
+    assert ver["apk_url"].endswith(".apk")
+
+    ust, ures = _http_json(live_server, "/api/app/update", method="POST", body={"action": "rebuild-apk"})
+    assert ust == 200 and ures["ok"] is True
+
+    sst, sres = _http_json(live_server, "/api/signal/notify", method="POST", body={"text": "Pytest Signal check"})
+    assert sst == 200 and sres["ok"] is True
+
+    pst, pres = _http_json(live_server, "/api/cove/ping", method="POST", body={"url": "https://coastalcurb.com"})
+    assert pst == 200 and pres["ok"] is True and pres["http_status"] == 200

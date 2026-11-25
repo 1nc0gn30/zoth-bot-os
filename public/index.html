@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.5.1</div>
+          <div class="brand-sub">DECK · v1.6.0</div>
         </div>
       </div>
 
@@ -107,6 +107,15 @@
         </div>
       </header>
 
+      <!-- In-App OTA Update Banner (auto-shown when newer APK or server version exists) -->
+      <div class="update-banner is-hidden" id="app-update-banner" role="status">
+        <span id="app-update-banner-text">New Zoth Bot OS update available.</span>
+        <div class="update-banner-actions">
+          <button class="btn-primary ghost-btn--sm" type="button" id="banner-update-now-btn">⬆ Update Now</button>
+          <button class="ghost-btn ghost-btn--sm" type="button" id="banner-update-dismiss" aria-label="Dismiss update banner">×</button>
+        </div>
+      </div>
+
       <!-- Workspace Views -->
       <main class="workspace" id="workspace">
         <!-- 01 · CHAT -->
@@ -125,15 +134,44 @@
                   <select class="select-control" id="model-select" aria-label="Select model">
                     <option value="">Loading models…</option>
                   </select>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="refresh-models-btn" title="Refresh live model catalog (AGY, Hermes, Ollama)">↻</button>
                 </div>
               </div>
 
               <div class="toolbar-meta">
-                <div class="reasoning-group is-hidden" id="reasoning-group" role="group" aria-label="AGY Reasoning Effort">
-                  <span class="meta-label">EFFORT</span>
-                  <button class="pill-btn" type="button" data-effort="low">Low</button>
-                  <button class="pill-btn is-active" type="button" data-effort="medium">Med</button>
-                  <button class="pill-btn" type="button" data-effort="high">High</button>
+                <div class="agy-options-bar is-hidden" id="agy-options-bar" role="group" aria-label="AGY Execution Options">
+                  <div class="reasoning-group" id="reasoning-group" role="group" aria-label="AGY Reasoning Effort">
+                    <span class="meta-label">EFFORT</span>
+                    <button class="pill-btn is-active" type="button" data-effort="auto">Auto</button>
+                    <button class="pill-btn" type="button" data-effort="low">Low</button>
+                    <button class="pill-btn" type="button" data-effort="medium">Med</button>
+                    <button class="pill-btn" type="button" data-effort="high">High</button>
+                    <button class="pill-btn" type="button" data-effort="xhigh">XHigh</button>
+                  </div>
+
+                  <label class="agy-mini-field">
+                    <span class="meta-label">MODE</span>
+                    <select class="select-control select-control--sm" id="agy-mode-select" aria-label="AGY execution mode">
+                      <option value="">Default</option>
+                      <option value="accept-edits">Accept Edits</option>
+                      <option value="plan">Plan Only</option>
+                    </select>
+                  </label>
+
+                  <label class="agy-mini-field">
+                    <span class="meta-label">CWD</span>
+                    <select class="select-control select-control--sm" id="agy-cwd-select" aria-label="AGY workspace directory">
+                      <option value="">Auto / Home (~)</option>
+                      <option value="/home/zoth/NullAITech">~/NullAITech</option>
+                      <option value="/home/zoth/NullAITech/zoth-bot-os">~/NullAITech/zoth-bot-os</option>
+                      <option value="/home/zoth/NullAITech/bolt.diy">~/NullAITech/bolt.diy</option>
+                      <option value="/home/zoth/NullAITech/zoth-studio-v2">~/NullAITech/zoth-studio-v2</option>
+                      <option value="/home/zoth/NullAITech/vb-bin-butler">~/NullAITech/vb-bin-butler</option>
+                    </select>
+                  </label>
+
+                  <button class="pill-btn is-active" type="button" id="agy-auto-approve-toggle" aria-pressed="true" title="Pass --dangerously-skip-permissions for autonomous headless tool calls">Auto-Approve</button>
+                  <button class="pill-btn" type="button" id="agy-sandbox-toggle" aria-pressed="false" title="Run AGY with --sandbox terminal restrictions">Sandbox</button>
                 </div>
 
                 <div class="session-badge is-hidden" id="session-badge">
@@ -179,7 +217,7 @@
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
                   <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
                   <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.4.0.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.6.0 with all 27 AGY models and 1-tap OTA updates.">Draft X Thread</button>
                   <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
@@ -255,6 +293,10 @@
                 </select>
               </label>
               <label class="field-label bolt-span-2">
+                <span>Default Model (optional, e.g. gemini-4-neon-high or claude-opus-5-5-high)</span>
+                <input type="text" id="bot-new-model" class="text-input text-input--sm mono-input" placeholder="Leave blank for engine default">
+              </label>
+              <label class="field-label bolt-span-2">
                 <span>Tagline / Scope</span>
                 <input type="text" id="bot-new-tagline" class="text-input text-input--sm" placeholder="Short description of what this bot owns…">
               </label>
@@ -275,7 +317,10 @@
                 <span class="eyebrow">WORKSPACE SCANNER</span>
                 <h2 class="card-title">Promote Projects to Dedicated Bots</h2>
               </div>
-              <button class="ghost-btn ghost-btn--sm" type="button" id="bots-scan-close">Hide</button>
+              <div class="header-actions">
+                <button class="btn-primary ghost-btn--sm" type="button" id="bots-promote-all-btn">Promote All Missing</button>
+                <button class="ghost-btn ghost-btn--sm" type="button" id="bots-scan-close">Hide</button>
+              </div>
             </div>
             <div class="scan-projects-grid" id="bots-scan-list"></div>
           </section>
@@ -305,6 +350,7 @@
                   </div>
                   <div class="header-actions">
                     <button class="btn-primary" type="button" id="bot-chat-btn">Chat as Bot &rarr;</button>
+                    <button class="ghost-btn ghost-btn--sm" type="button" id="bot-export-btn" title="Export Project Bot briefing & memories as Markdown">Export .md</button>
                     <button class="ghost-btn ghost-btn--sm" type="button" id="bot-sync-vault-btn" title="Export bot memories to Chronicle Vault">Sync Vault</button>
                     <button class="ghost-btn ghost-btn--sm" type="button" id="bot-delete-btn" title="Delete Project Bot">Delete</button>
                   </div>
@@ -362,6 +408,14 @@
                   <h2 class="card-title">Instant Client Site Builder</h2>
                 </div>
                 <span class="count-pill" id="bolt-netlify-pill">Netlify CLI</span>
+              </div>
+
+              <div class="bolt-demo-presets" id="bolt-demo-presets" aria-label="Quick local business presets">
+                <span class="meta-label">QUICK FILL</span>
+                <button type="button" class="palette-chip" data-bolt-preset="auto-spa">Auto Spa</button>
+                <button type="button" class="palette-chip" data-bolt-preset="coastal-hvac">Coastal HVAC</button>
+                <button type="button" class="palette-chip" data-bolt-preset="espresso-cafe">Espresso Cafe</button>
+                <button type="button" class="palette-chip" data-bolt-preset="home-valet">Home Services</button>
               </div>
 
               <form class="bolt-form-grid" id="bolt-oneshot-form">
@@ -481,6 +535,26 @@
               </div>
             </section>
           </div>
+
+          <!-- Inline Bolt Site & Flyer Live Preview Drawer -->
+          <section class="card is-hidden" id="bolt-inline-preview-card" aria-label="Inline Site Preview" style="margin-top:14px;">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow" id="bolt-preview-eyebrow">LIVE SITE SANDBOX</span>
+                <h2 class="card-title" id="bolt-preview-title">Preview</h2>
+              </div>
+              <div class="header-actions">
+                <button type="button" class="pill-btn is-active" data-bolt-prev-mode="desktop">Desktop</button>
+                <button type="button" class="pill-btn" data-bolt-prev-mode="mobile">Mobile</button>
+                <button type="button" class="pill-btn" data-bolt-prev-mode="flyer">Print Flyer</button>
+                <a class="ghost-btn ghost-btn--sm" id="bolt-preview-open-tab" href="#" target="_blank" rel="noopener noreferrer">New Tab &rarr;</a>
+                <button type="button" class="ghost-btn ghost-btn--sm" id="bolt-preview-close">Close</button>
+              </div>
+            </div>
+            <div class="bolt-preview-stage" id="bolt-preview-stage">
+              <iframe id="bolt-preview-iframe" title="Generated local business site preview" class="bolt-preview-iframe"></iframe>
+            </div>
+          </section>
         </section>
 
         <!-- 04 · CONVOS -->
@@ -538,7 +612,11 @@
                   <div class="eyebrow" id="convo-detail-meta">SELECT A CONVERSATION</div>
                   <h2 class="detail-title" id="convo-detail-title">Thread Inspector</h2>
                 </div>
-                <button class="btn-primary is-hidden" type="button" id="resume-in-chat-btn">Resume in Chat</button>
+                <div class="header-actions">
+                  <button class="ghost-btn ghost-btn--sm is-hidden" type="button" id="convo-promote-bot-btn">Make Bot</button>
+                  <button class="ghost-btn ghost-btn--sm is-hidden" type="button" id="resume-in-agy-btn">Resume AGY</button>
+                  <button class="btn-primary is-hidden" type="button" id="resume-in-chat-btn">Resume in Chat</button>
+                </div>
               </div>
               <div class="thread-body" id="convo-thread-body">
                 <div class="empty-state">
@@ -604,7 +682,10 @@
                     <input type="checkbox" id="x-direct-dry-run" checked>
                     <span>Dry-Run Preview</span>
                   </label>
-                  <button class="btn-primary" type="submit" id="x-direct-submit-btn">Preview Dry-Run</button>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button class="ghost-btn ghost-btn--sm" type="button" id="x-direct-ai-draft-btn" title="Use AGY to sharpen this topic into a crisp X post under 280 chars">⚡ AI Draft (AGY)</button>
+                    <button class="btn-primary" type="submit" id="x-direct-submit-btn">Preview Dry-Run</button>
+                  </div>
                 </div>
               </div>
               <div class="inline-result is-hidden" id="x-direct-result" role="status"></div>
@@ -769,7 +850,12 @@
 
             <div class="pane pane-detail">
               <div class="panel-head">
-                <span class="eyebrow">KNOWLEDGE BASE SEARCH</span>
+                <span class="eyebrow">KNOWLEDGE BASE SEARCH &amp; QUICK OPS</span>
+              </div>
+              <div class="bolt-demo-presets" id="cove-quick-ops" style="margin-bottom:10px;">
+                <button type="button" class="palette-chip" data-cove-ask="Audit netlify.toml redirects, security headers, and SPA catch-alls across my active sites.">Audit Redirects</button>
+                <button type="button" class="palette-chip" data-cove-ask="List my Netlify custom domains and verify SSL / DNS health.">Check Domains</button>
+                <button type="button" class="palette-chip" data-cove-ask="Give me a concise status brief of my latest Netlify deployments and any build warnings.">Latest Deploys</button>
               </div>
               <form class="kb-search-form" id="cove-search-form">
                 <label class="sr-only" for="cove-search-input">Search Cove Knowledge Base</label>
@@ -825,6 +911,33 @@
           </section>
 
           <div class="system-grid">
+            <!-- In-App Self-Update & OTA Android APK Card -->
+            <section class="card app-update-card fleet-card--full" id="app-update-card" aria-label="In-App Self-Update and OTA">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">IN-APP SELF-UPDATE &amp; ANDROID OTA</span>
+                  <h2 class="card-title">Update Zoth Bot OS Directly From App</h2>
+                </div>
+                <span class="status-pill is-ok" id="app-update-pill">v1.6.0</span>
+              </div>
+              <div class="update-meta-row" id="app-update-meta">
+                <span>Checking installed shell vs host release…</span>
+              </div>
+              <div class="ota-progress-wrap is-hidden" id="ota-progress-wrap">
+                <div class="ota-progress-track">
+                  <div class="ota-progress-fill" id="ota-progress-fill" style="width:0%"></div>
+                </div>
+                <div class="ota-progress-label" id="ota-progress-label">Ready</div>
+              </div>
+              <div class="host-controls-grid" style="margin-top:10px;">
+                <button class="btn-primary host-action-btn" type="button" id="app-update-now-btn">⬆ Update App Now</button>
+                <button class="ghost-btn host-action-btn" type="button" id="app-check-update-btn">↻ Check for Updates</button>
+                <button class="ghost-btn host-action-btn" type="button" id="app-rebuild-apk-btn">⚙ Rebuild APK on Host</button>
+                <button class="ghost-btn host-action-btn" type="button" id="app-restart-service-btn">↻ Restart Bot OS Host</button>
+              </div>
+              <div class="inline-result is-hidden" id="app-update-result" role="status"></div>
+            </section>
+
             <!-- Phone Pairing & Android APK Card -->
             <section class="card pairing-card" aria-label="Tailscale Phone Pairing and Android APK">
               <div class="eyebrow">TAILSCALE PHONE PAIRING &amp; ANDROID APK</div>
@@ -845,7 +958,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.5.1.apk" download="zoth-bot-os-v1.5.1.apk">Download Android APK v1.5.1</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.6.0.apk" download="zoth-bot-os-v1.6.0.apk">Download Android APK v1.6.0</a>
                   </div>
                 </div>
               </div>
@@ -886,6 +999,23 @@
                 </div>
                 <div class="inline-result is-hidden" id="comfy-render-result" role="status"></div>
               </form>
+            </section>
+
+            <!-- Signal Bridge Quick Dispatch -->
+            <section class="card fleet-card--full" id="signal-notify-card" aria-label="Signal Bridge Quick Notify">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">SIGNAL BRIDGE · :8768</span>
+                  <h2 class="card-title">Send Instant Signal Alert to Phone</h2>
+                </div>
+                <span class="status-pill is-ok" id="signal-bridge-pill">READY</span>
+              </div>
+              <form class="kb-search-form" id="signal-notify-form" style="margin-bottom:0;">
+                <label class="sr-only" for="signal-notify-input">Signal message</label>
+                <input type="text" id="signal-notify-input" class="text-input text-input--sm" placeholder="Send a status note, deploy link, or alert straight to Signal…">
+                <button class="btn-primary" type="submit" id="signal-notify-btn">Send Signal</button>
+              </form>
+              <div class="inline-result is-hidden" id="signal-notify-result" role="status"></div>
             </section>
 
             <!-- Tailnet Tools Launchpad -->
