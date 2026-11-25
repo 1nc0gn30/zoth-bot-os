@@ -85,6 +85,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean isNetworkCallbackRegistered = false;
     private boolean isVpnCallbackRegistered = false;
     private boolean pageLoadedSuccessfully = false;
+    private boolean vpnWasActive = false;
 
     private ValueCallback<Uri[]> pendingFilePathCallback;
     private Uri pendingCameraUri;
@@ -96,6 +97,14 @@ public class MainActivity extends AppCompatActivity {
     private final Runnable autoReconnectRunnable = () -> {
         if (!isFinishing() && !isDestroyed()
                 && (hasLoadError || (offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE))) {
+            loadConfiguredServer();
+        }
+    };
+
+    private final Runnable vpnReconnectRunnable = () -> {
+        if (!isFinishing() && !isDestroyed()
+                && (!pageLoadedSuccessfully || hasLoadError
+                || (offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE))) {
             loadConfiguredServer();
         }
     };
@@ -272,24 +281,52 @@ public class MainActivity extends AppCompatActivity {
             }
         };
 
-        // Dedicated Tailscale / VPN callback: if VPN comes up after launch while WebView is stuck on a pre-VPN timeout,
-        // immediately cancel the stale pre-VPN load and reconnect over MagicDNS.
+        // Dedicated Tailscale / VPN callback: only interrupt & reload when VPN transitions OFF -> ON
+        // (never cancel a healthy initial load when VPN was already active at launch).
         vpnCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(@NonNull Network network) {
                 runOnUiThread(() -> {
+                    boolean transitionedOn = !vpnWasActive;
+                    vpnWasActive = true;
                     if (webView == null) {
                         return;
                     }
-                    if (!pageLoadedSuccessfully || hasLoadError
-                            || (offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE)) {
+                    boolean needsRecovery = hasLoadError
+                            || (offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE);
+                    if (needsRecovery || (transitionedOn && !pageLoadedSuccessfully)) {
                         webView.stopLoading();
-                        webView.removeCallbacks(autoReconnectRunnable);
-                        webView.postDelayed(autoReconnectRunnable, 350);
+                        webView.removeCallbacks(vpnReconnectRunnable);
+                        webView.postDelayed(vpnReconnectRunnable, 350);
                     }
                 });
             }
+
+            @Override
+            public void onLost(@NonNull Network network) {
+                runOnUiThread(() -> vpnWasActive = isVpnCurrentlyActive());
+            }
         };
+    }
+
+    private boolean isVpnCurrentlyActive() {
+        if (connectivityManager == null) {
+            return false;
+        }
+        try {
+            Network[] all = connectivityManager.getAllNetworks();
+            if (all != null) {
+                for (Network net : all) {
+                    NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(net);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+        return false;
     }
 
     private void scheduleAutoReconnect() {
@@ -318,6 +355,7 @@ public class MainActivity extends AppCompatActivity {
         }
         if (vpnCallback != null && !isVpnCallbackRegistered) {
             try {
+                vpnWasActive = isVpnCurrentlyActive();
                 NetworkRequest vpnReq = new NetworkRequest.Builder()
                         .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
                         .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -367,7 +405,9 @@ public class MainActivity extends AppCompatActivity {
         if (webView == null) {
             return;
         }
-        if (offlineOverlay.getVisibility() == View.VISIBLE || hasLoadError || !isNetworkAvailable()) {
+        String currentUrl = webView.getUrl();
+        if (offlineOverlay.getVisibility() == View.VISIBLE || hasLoadError || !pageLoadedSuccessfully
+                || currentUrl == null || currentUrl.startsWith("about:") || !isNetworkAvailable()) {
             loadConfiguredServer();
         } else {
             progressBar.setVisibility(View.VISIBLE);
