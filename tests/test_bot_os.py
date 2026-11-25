@@ -87,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.5.0"
+    assert data["version"] == "1.5.1"
     assert "tailscale_url" in data
 
 
@@ -265,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.5.0"
+    assert data["version"] == "1.5.1"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -417,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "1.5.0"
+    assert data["version"] == "1.5.1"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -555,7 +555,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "1.5.0"
+    assert data["version"] == "1.5.1"
     ids = {m["id"] for m in data["macros"]}
     assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
 
@@ -666,10 +666,16 @@ def test_project_bots_crud_and_tagged_memories(live_server: str, tmp_path: Path,
     assert sst == 200
     assert any(m["id"] == mem_id for m in sdata["memories"])
 
-    # Pin toggle + delete memory + delete bot
+    # Pin toggle + vault sync + delete memory + delete bot
     pst, pdata = _http_json(live_server, f"/api/bots/coastal-curb/memories/{mem_id}/pin", method="POST", body={})
     assert pst == 200
     assert pdata["memory"]["pinned"] is False
+
+    vst, vdata = _http_json(live_server, "/api/bots/coastal-curb/sync-vault", method="POST", body={})
+    assert vst == 200
+    assert vdata["ok"] is True
+    assert vdata["memory_tag"] == "bot:coastal-curb"
+    assert Path(vdata["note_path"]).is_file()
 
     dst, ddata = _http_json(live_server, f"/api/bots/coastal-curb/memories/{mem_id}", method="DELETE")
     assert dst == 200 and ddata["deleted"] is True
@@ -738,6 +744,15 @@ def test_bolt_local_business_oneshot_factory_and_preview(
     assert data["live_url"].startswith("https://")
     assert data["bot"]["id"] == "atlantic-breeze-hvac"
     assert data["bot"]["memory_tag"] == "bot:atlantic-breeze-hvac"
+    if data.get("has_flyer"):
+        assert "flyer.html" in data["files"]
+        with urllib.request.urlopen(f"{live_server}{data['flyer_url']}", timeout=5.0) as fresp:
+            assert fresp.status == 200
+            assert "Atlantic Breeze HVAC" in fresp.read().decode("utf-8", errors="replace")
+
+    bst, bstatus = _http_json(live_server, "/api/bolt/status")
+    assert bst == 200 and bstatus["ok"] is True
+    assert bstatus["bolt"]["tailscale_url"].startswith("https://")
 
     # Verify live local preview route serves the generated HTML
     with urllib.request.urlopen(f"{live_server}{data['preview_url']}", timeout=5.0) as resp:

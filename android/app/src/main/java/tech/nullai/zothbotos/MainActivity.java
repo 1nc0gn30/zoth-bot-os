@@ -68,7 +68,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_AUTH_TOKEN = "auth_token";
     private static final String DEFAULT_SERVER_URL = "https://zothos.tailb0828c.ts.net:8190";
-    private static final String APP_VERSION_NAME = "1.5.0";
+    private static final String APP_VERSION_NAME = "1.5.1";
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
 

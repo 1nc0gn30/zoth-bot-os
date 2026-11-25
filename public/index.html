@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.5.0</div>
+          <div class="brand-sub">DECK · v1.5.1</div>
         </div>
       </div>
 
@@ -305,6 +305,7 @@
                   </div>
                   <div class="header-actions">
                     <button class="btn-primary" type="button" id="bot-chat-btn">Chat as Bot &rarr;</button>
+                    <button class="ghost-btn ghost-btn--sm" type="button" id="bot-sync-vault-btn" title="Export bot memories to Chronicle Vault">Sync Vault</button>
                     <button class="ghost-btn ghost-btn--sm" type="button" id="bot-delete-btn" title="Delete Project Bot">Delete</button>
                   </div>
                 </div>
@@ -437,6 +438,14 @@
                   <span>Custom Netlify Slug (optional)</span>
                   <input type="text" id="bolt-site-name" class="text-input text-input--sm mono-input" placeholder="auto-generated from name">
                 </label>
+                <label class="field-label">
+                  <span>Neighborhoods (comma-sep, optional)</span>
+                  <input type="text" id="bolt-neighborhoods" class="text-input text-input--sm" placeholder="Town Center, Great Neck, Hilltop">
+                </label>
+                <label class="field-label">
+                  <span>Hero Photo URL (optional)</span>
+                  <input type="url" id="bolt-hero-image" class="text-input text-input--sm" placeholder="https://…/hero.jpg">
+                </label>
 
                 <label class="field-label bolt-span-2">
                   <span>Custom Services (optional — one per line: Name | Price | Summary)</span>
@@ -478,7 +487,7 @@
         <section class="view" id="view-convos" role="tabpanel" aria-label="Chronicle Vault Conversations">
           <div class="view-header">
             <div>
-              <div class="eyebrow">02 · CHRONICLE VAULT</div>
+              <div class="eyebrow">04 · CHRONICLE VAULT</div>
               <h1 class="view-title">Conversations &amp; Continuity</h1>
             </div>
             <button class="ghost-btn" type="button" id="convos-refresh-btn">Refresh</button>
@@ -544,7 +553,7 @@
         <section class="view" id="view-social" role="tabpanel" aria-label="Social Teach-by-Recording Studio">
           <div class="view-header">
             <div>
-              <div class="eyebrow">03 · TEACH-BY-RECORDING STUDIO</div>
+              <div class="eyebrow">05 · TEACH-BY-RECORDING STUDIO</div>
               <h1 class="view-title">Social Automation Playbooks</h1>
             </div>
             <button class="ghost-btn" type="button" id="social-refresh-btn">Refresh</button>
@@ -724,7 +733,7 @@
         <section class="view" id="view-cove" role="tabpanel" aria-label="Netlify Cove Agent">
           <div class="view-header">
             <div>
-              <div class="eyebrow">04 · NETLIFY COVE AGENT</div>
+              <div class="eyebrow">06 · NETLIFY COVE AGENT</div>
               <h1 class="view-title">Sites &amp; Knowledge Base</h1>
             </div>
             <div class="header-actions">
@@ -780,7 +789,7 @@
         <section class="view" id="view-system" role="tabpanel" aria-label="Phone Pairing and Daemon Fleet">
           <div class="view-header">
             <div>
-              <div class="eyebrow">05 · SYSTEM &amp; PHONE PAIRING</div>
+              <div class="eyebrow">07 · SYSTEM &amp; PHONE PAIRING</div>
               <h1 class="view-title">Daemon Fleet &amp; Tailscale Deck</h1>
             </div>
             <div class="header-actions">
@@ -836,7 +845,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.5.0.apk" download="zoth-bot-os-v1.5.0.apk">Download Android APK v1.5.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.5.1.apk" download="zoth-bot-os-v1.5.1.apk">Download Android APK v1.5.1</a>
                   </div>
                 </div>
               </div>
@@ -877,6 +886,20 @@
                 </div>
                 <div class="inline-result is-hidden" id="comfy-render-result" role="status"></div>
               </form>
+            </section>
+
+            <!-- Tailnet Tools Launchpad -->
+            <section class="card tools-launchpad-card fleet-card--full" id="tools-launchpad-card" aria-label="Sovereign Tools Launchpad">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">SOVEREIGN TOOLS LAUNCHPAD · TAILNET READY</span>
+                  <h2 class="card-title">Direct Access to ZothOS Web Workstations</h2>
+                </div>
+                <span class="count-pill" id="launchpad-mode-pill">LOCAL / TAILNET</span>
+              </div>
+              <div class="tools-launchpad-grid" id="tools-launchpad-grid">
+                <div class="empty-inline">Resolving Tailnet &amp; local workstation routes…</div>
+              </div>
             </section>
 
             <!-- 1-Tap Quick Macros -->

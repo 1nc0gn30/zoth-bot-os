@@ -2033,6 +2033,8 @@
             </div>
           `).join('')
         : '<div class="empty-inline">No daemon telemetry reported.</div>';
+
+      renderToolsLaunchpad(daemons);
     } catch (err) {
       renderQrCode('#tailscale-qr', state.tailscaleUrl);
       const railText = $('#rail-status-text');
@@ -2427,6 +2429,82 @@
     }
   }
 
+  function isRemoteTailnet() {
+    const h = window.location.hostname || '';
+    return h.endsWith('.ts.net') || (h !== '127.0.0.1' && h !== 'localhost' && h !== '');
+  }
+
+  function renderToolsLaunchpad(daemons) {
+    const grid = $('#tools-launchpad-grid');
+    if (!grid) return;
+    const remote = isRemoteTailnet();
+    const modePill = $('#launchpad-mode-pill');
+    if (modePill) modePill.textContent = remote ? 'TAILNET HTTPS' : 'LOCALHOST';
+
+    const byId = new Map((daemons || []).map((d) => [d.id, d]));
+    const tools = [
+      {
+        id: 'zoth-bolt',
+        name: 'Zoth Bolt (bolt.diy)',
+        desc: 'Real bolt.diy AI web architect + Local Business 1-Shot Factory.',
+        localUrl: 'http://127.0.0.1:5173',
+        tailUrl: 'https://zothos.tailb0828c.ts.net:5173',
+        actionTab: 'bolt'
+      },
+      {
+        id: 'azoth-local-agent',
+        name: 'aZoth Cockpit',
+        desc: 'Local sovereign agent cockpit & live telemetry workstation.',
+        localUrl: 'http://127.0.0.1:8136',
+        tailUrl: 'https://zothos.tailb0828c.ts.net:8136'
+      },
+      {
+        id: 'zoth-agent-hub',
+        name: 'Zoth Orchestrator / Comfy',
+        desc: 'Multi-agent orchestrator & Comfy Cloud visual asset bridge.',
+        localUrl: 'http://127.0.0.1:8181',
+        tailUrl: 'https://zothos.tailb0828c.ts.net:8181'
+      },
+      {
+        id: 'zoth-studio',
+        name: 'Zoth Studio v2',
+        desc: 'Full ZothOS tool arsenal & interactive sovereign workstation.',
+        localUrl: 'http://127.0.0.1:3000',
+        tailUrl: ''
+      },
+      {
+        id: 'chronicle-vault',
+        name: 'Chronicle Vault',
+        desc: 'Hermes + AGY transcripts, continuity recall & bot memory notes.',
+        localUrl: 'http://127.0.0.1:8161',
+        tailUrl: '',
+        actionTab: 'convos'
+      }
+    ];
+
+    grid.innerHTML = tools.map((t) => {
+      const probe = byId.get(t.id);
+      const online = probe ? Boolean(probe.online) : false;
+      const href = remote ? (t.tailUrl || '') : t.localUrl;
+      return `
+        <article class="tool-launch-tile">
+          <div class="tool-launch-head">
+            <span class="tool-launch-title">${escapeHtml(t.name)}</span>
+            <span class="status-pill ${online ? 'is-ok' : 'is-err'}">${online ? 'LIVE' : 'OFF'}</span>
+          </div>
+          <div class="tool-launch-desc">${escapeHtml(t.desc)}</div>
+          <div class="tool-launch-foot">
+            <span class="daemon-meta">${escapeHtml(href ? (remote ? 'Tailnet HTTPS' : t.localUrl.replace('http://', '')) : 'In-App Tab')}</span>
+            <div style="display:flex;gap:6px;">
+              ${t.actionTab ? `<button type="button" class="ghost-btn ghost-btn--sm" data-launch-tab="${escapeHtml(t.actionTab)}">Open Tab</button>` : ''}
+              ${href ? `<a class="btn-primary" style="padding:5px 11px;font-size:12px;" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">Launch &rarr;</a>` : ''}
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
   function normalizeDaemons(data) {
     if (!data) return [];
     const raw = Array.isArray(data.daemons)
@@ -2435,8 +2513,10 @@
         ? Object.entries(data.daemons).map(([name, val]) => ({ name, ...(typeof val === 'object' ? val : { online: Boolean(val) }) }))
         : []));
     return raw.map((d) => ({
+      id: d.id || '',
       name: d.name || d.service || d.id || 'service',
       port: d.port || '',
+      tailscale_url: d.tailscale_url || '',
       meta: d.detail || d.url || (d.port ? `127.0.0.1:${d.port}` : ''),
       online: Boolean(d.online || d.ok || d.healthy || d.status === 'online' || d.status === 'up' || d.status === 'running')
     }));
@@ -3028,7 +3108,12 @@
       $('#chat-input')?.focus();
       toast(`Chatting as ${b.name} (${b.memory_tag})`);
     });
+    $('#bot-sync-vault-btn')?.addEventListener('click', syncSelectedBotToVault);
     $('#bot-delete-btn')?.addEventListener('click', deleteSelectedBot);
+    $('#tools-launchpad-grid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-launch-tab]');
+      if (btn) switchTab(btn.dataset.launchTab);
+    });
     $('#bot-memory-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       addBotMemoryFromForm();
@@ -3096,6 +3181,8 @@
         $('#chat-input')?.focus();
         return;
       }
+      const wbBtn = e.target.closest('[data-bolt-workbench]');
+      if (wbBtn) return sendSiteToBoltWorkbench(wbBtn.dataset.boltWorkbench);
       const delBtn = e.target.closest('[data-bolt-delete]');
       if (delBtn) return deleteBoltSite(delBtn.dataset.boltDelete);
     });
@@ -3430,6 +3517,29 @@
     }
   }
 
+  async function syncSelectedBotToVault() {
+    if (!state.selectedBotDetail) return;
+    const btn = $('#bot-sync-vault-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Syncing…';
+    }
+    try {
+      const res = await apiJson(`/api/bots/${encodeURIComponent(state.selectedBotDetail.id)}/sync-vault`, {
+        method: 'POST',
+        body: {}
+      });
+      toast(res.message || `Synced ${state.selectedBotDetail.memory_tag} to Chronicle Vault`);
+    } catch (err) {
+      toast(`Vault sync failed: ${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Sync Vault';
+      }
+    }
+  }
+
   async function deleteSelectedBot() {
     if (!state.selectedBotDetail) return;
     const id = state.selectedBotDetail.id;
@@ -3466,7 +3576,9 @@
         nPill.textContent = data.netlify_cli?.logged_in ? 'Netlify Ready' : 'Netlify CLI';
       }
       const link = $('#bolt-open-workbench-link');
-      if (link && data.bolt?.url) link.href = data.bolt.url;
+      if (link && data.bolt) {
+        link.href = (isRemoteTailnet() && data.bolt.tailscale_url) ? data.bolt.tailscale_url : (data.bolt.url || 'http://127.0.0.1:5173');
+      }
 
       renderBoltSites();
     } catch (err) {
@@ -3500,8 +3612,10 @@
         ${s.live_url ? `<a class="site-url" href="${escapeHtml(s.live_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.live_url)}</a>` : ''}
         <div class="bolt-site-actions">
           <a class="ghost-btn ghost-btn--sm" href="${escapeHtml(s.preview_url)}" target="_blank" rel="noopener noreferrer">Preview</a>
+          ${s.has_flyer ? `<a class="ghost-btn ghost-btn--sm" href="${escapeHtml(s.flyer_url)}" target="_blank" rel="noopener noreferrer">Flyer</a>` : ''}
           <button type="button" class="btn-primary" style="padding:6px 12px;font-size:12px;" data-bolt-deploy="${escapeHtml(s.slug)}">${s.live_url ? 'Redeploy Netlify' : 'Deploy Netlify'}</button>
           ${s.bot_id ? `<button type="button" class="ghost-btn ghost-btn--sm" data-bolt-open-bot="${escapeHtml(s.bot_id)}">Chat Bot</button>` : ''}
+          ${s.workbench_prompt ? `<button type="button" class="ghost-btn ghost-btn--sm" data-bolt-workbench="${escapeHtml(s.slug)}" title="Send prompt to bolt.diy">Bolt IDE</button>` : ''}
           <button type="button" class="ghost-btn ghost-btn--sm" data-bolt-delete="${escapeHtml(s.slug)}" title="Delete generated site">✕</button>
         </div>
       </article>
@@ -3556,6 +3670,8 @@
           phone: ($('#bolt-phone')?.value || '').trim(),
           email: ($('#bolt-email')?.value || '').trim(),
           siteName: ($('#bolt-site-name')?.value || '').trim(),
+          neighborhoods: ($('#bolt-neighborhoods')?.value || '').trim(),
+          heroImageUrl: ($('#bolt-hero-image')?.value || '').trim(),
           services,
           deploy: deployToNetlify,
           auto_create_bot: Boolean($('#bolt-auto-bot')?.checked ?? true)
@@ -3566,7 +3682,7 @@
         box.className = 'inline-result is-ok';
         const parts = [
           `<strong>✓ ${escapeHtml(companyName)} synthesized via ${escapeHtml(res.engine || 'bolt.diy')}</strong> (${(res.files || []).length} files saved)`,
-          `<a href="${escapeHtml(res.preview_url)}" target="_blank" rel="noopener noreferrer">Open Live Preview &rarr;</a>`
+          `<a href="${escapeHtml(res.preview_url)}" target="_blank" rel="noopener noreferrer">Open Live Preview &rarr;</a>${res.has_flyer ? ` · <a href="${escapeHtml(res.flyer_url)}" target="_blank" rel="noopener noreferrer">Printable Flyer &rarr;</a>` : ''}`
         ];
         if (res.live_url) {
           parts.push(`Live Netlify: <a href="${escapeHtml(res.live_url)}" target="_blank" rel="noopener noreferrer"><strong>${escapeHtml(res.live_url)}</strong></a>`);
@@ -3610,6 +3726,27 @@
         btnEl.disabled = false;
         btnEl.textContent = 'Deploy Netlify';
       }
+    }
+  }
+
+  async function sendSiteToBoltWorkbench(slug) {
+    const site = (state.boltSites || []).find((s) => s.slug === slug);
+    if (!site || !site.workbench_prompt) {
+      toast('No workbench prompt saved for this site');
+      return;
+    }
+    try {
+      await apiJson('/api/bolt/workbench', {
+        method: 'POST',
+        body: { prompt: site.workbench_prompt }
+      });
+      toast(`Sent ${site.companyName} to Zoth Bolt (bolt.diy)`);
+      const boltUrl = (isRemoteTailnet() && state.boltStatus?.bolt?.tailscale_url)
+        ? state.boltStatus.bolt.tailscale_url
+        : (state.boltStatus?.bolt?.url || 'http://127.0.0.1:5173');
+      window.open(boltUrl, '_blank', 'noopener');
+    } catch (err) {
+      toast(`Bolt IDE dispatch failed: ${err.message}`);
     }
   }
 

@@ -480,6 +480,69 @@ def build_prompt_with_bot_context(bot_id: str, user_prompt: str) -> tuple[str, s
     return f"{user_prompt}\n\n" + "\n".join(lines), cwd, meta
 
 
+def sync_bot_to_vault(bot_id: str) -> dict[str, Any]:
+    """Export a Project Bot's tagged memories to a structured Markdown engram note for Chronicle Vault."""
+    bot = get_bot(bot_id, include_memories=True)
+    if not bot:
+        raise KeyError(f"Bot not found: {bot_id}")
+
+    notes_dir = get_registry_file().parent / "bot_vault_notes"
+    notes_dir.mkdir(parents=True, exist_ok=True)
+    note_path = notes_dir / f"{bot['id']}.md"
+
+    lines = [
+        f"# {bot['name']} ({bot['memory_tag']})",
+        "",
+        f"- **Updated**: {_now_iso()}",
+        f"- **Engine**: {bot.get('default_engine', 'hermes')}",
+    ]
+    if bot.get("domain"):
+        lines.append(f"- **Domain**: https://{bot['domain']}/")
+    if bot.get("project_path"):
+        lines.append(f"- **Workspace**: `{bot['project_path']}`")
+    if bot.get("tagline"):
+        lines.append(f"- **Scope**: {bot['tagline']}")
+    lines.extend(["", "## Tagged Memories", ""])
+    mems = bot.get("memories") or []
+    if not mems:
+        lines.append("_No tagged memories recorded yet._")
+    else:
+        for m in mems:
+            pin = "[PIN] " if m.get("pinned") else ""
+            lines.append(
+                f"- {pin}`{m.get('tag', bot['memory_tag'])}` ({m.get('kind', 'fact')}, {m.get('created_at', '')}): {m.get('content', '')}"
+            )
+    note_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    vault_synced = False
+    vault_msg = "Exported local bot memory engram."
+    if os.environ.get("ZOTH_BOT_TEST_MODE", "").strip().lower() not in {"1", "true", "yes"}:
+        try:
+            url = f"{VAULT_BASE_URL}/api/sync"
+            req = urllib.request.Request(
+                url,
+                data=b"{}",
+                headers={"Content-Type": "application/json", "User-Agent": "zoth-bot-os/1.5.1"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                vault_synced = resp.status < 400
+                vault_msg = "Exported engram & nudged Chronicle Vault."
+        except Exception:
+            vault_synced = False
+            vault_msg = "Exported engram to disk (Chronicle Vault will index on next cycle)."
+
+    return {
+        "ok": True,
+        "bot_id": bot["id"],
+        "memory_tag": bot["memory_tag"],
+        "memory_count": len(mems),
+        "note_path": str(note_path),
+        "vault_synced": vault_synced,
+        "message": vault_msg,
+    }
+
+
 def record_turn_memory(
     bot_id: str,
     user_prompt: str,
@@ -850,6 +913,14 @@ def handle_request(
                 return int(HTTPStatus.NOT_FOUND), {"ok": False, "error": "bot_not_found", "id": bot_id}
             except ValueError as exc:
                 return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "bad_request", "message": str(exc)}
+
+        if clean_path.startswith("/api/bots/") and clean_path.endswith("/sync-vault"):
+            bot_id = urllib.parse.unquote(clean_path[len("/api/bots/"):-len("/sync-vault")]).strip("/")
+            try:
+                res = sync_bot_to_vault(bot_id)
+                return int(HTTPStatus.OK), res
+            except KeyError:
+                return int(HTTPStatus.NOT_FOUND), {"ok": False, "error": "bot_not_found", "id": bot_id}
 
         if clean_path.startswith("/api/bots/") and "/memories/" in clean_path and clean_path.endswith("/pin"):
             rest = clean_path[len("/api/bots/"):-len("/pin")]

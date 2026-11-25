@@ -30,6 +30,7 @@ from typing import Any
 import bot_registry
 
 BOLT_BASE_URL = os.environ.get("ZOTH_BOLT_URL", "http://127.0.0.1:5173").rstrip("/")
+BOLT_TAILSCALE_URL = os.environ.get("ZOTH_BOLT_TAILSCALE_URL", "https://zothos.tailb0828c.ts.net:5173").rstrip("/")
 BOLT_REPO_DIR = Path(os.environ.get("ZOTH_BOLT_REPO", str(Path.home() / "NullAITech" / "bolt.diy")))
 DEFAULT_SITES_DIR = Path.home() / "NullAITech" / "bolt-sites"
 _SLUG_SAFE_RE = re.compile(r"[^a-z0-9-]+")
@@ -86,6 +87,7 @@ def check_bolt_health() -> dict[str, Any]:
             "http_status": code,
             "engine": data.get("engine") if isinstance(data, dict) else None,
             "url": BOLT_BASE_URL,
+            "tailscale_url": BOLT_TAILSCALE_URL,
             "repo_path": str(BOLT_REPO_DIR),
             "latency_ms": round((time.monotonic() - t0) * 1000.0, 1),
             "raw": data if isinstance(data, dict) else {},
@@ -97,6 +99,7 @@ def check_bolt_health() -> dict[str, Any]:
             "http_status": None,
             "engine": None,
             "url": BOLT_BASE_URL,
+            "tailscale_url": BOLT_TAILSCALE_URL,
             "repo_path": str(BOLT_REPO_DIR),
             "latency_ms": round((time.monotonic() - t0) * 1000.0, 1),
             "error": str(exc),
@@ -147,10 +150,13 @@ def list_generated_sites() -> list[dict[str, Any]]:
                 "phone": str(spec.get("phone") or ""),
                 "path": str(entry),
                 "preview_url": f"/bolt-preview/{slug}/",
+                "flyer_url": f"/bolt-preview/{slug}/flyer.html",
+                "has_flyer": (entry / "flyer.html").is_file(),
                 "live_url": str(meta.get("live_url") or ""),
                 "deploy_id": str(meta.get("deploy_id") or ""),
                 "netlify_site_name": str(meta.get("netlify_site_name") or ""),
                 "bot_id": str(meta.get("bot_id") or ""),
+                "workbench_prompt": str(meta.get("workbenchPrompt") or ""),
                 "files": meta.get("files") if isinstance(meta.get("files"), list) else [],
                 "created_at": str(meta.get("created_at") or ""),
                 "updated_at": str(meta.get("updated_at") or ""),
@@ -312,8 +318,15 @@ def generate_local_business(payload: dict[str, Any]) -> tuple[int, dict[str, Any
         "email": str(payload.get("email") or "").strip(),
         "hours": str(payload.get("hours") or "").strip(),
         "domain": str(payload.get("domain") or "").strip(),
+        "heroImageUrl": str(payload.get("heroImageUrl") or "").strip(),
+        "guarantee": str(payload.get("guarantee") or "").strip(),
         "deployToNetlify": False,
     }
+    raw_nb = payload.get("neighborhoods")
+    if isinstance(raw_nb, list) and raw_nb:
+        bolt_payload["neighborhoods"] = [str(n).strip() for n in raw_nb if str(n).strip()]
+    elif isinstance(raw_nb, str) and raw_nb.strip():
+        bolt_payload["neighborhoods"] = [n.strip() for n in raw_nb.split(",") if n.strip()]
     if isinstance(payload.get("services"), list) and payload["services"]:
         bolt_payload["services"] = payload["services"]
 
@@ -418,6 +431,8 @@ def generate_local_business(payload: dict[str, Any]) -> tuple[int, dict[str, Any
         "slug": slug,
         "path": str(site_dir),
         "preview_url": f"/bolt-preview/{slug}/",
+        "flyer_url": f"/bolt-preview/{slug}/flyer.html",
+        "has_flyer": (site_dir / "flyer.html").is_file(),
         "files": sorted(written_files),
         "spec": spec,
         "workbench_prompt": bolt_result.get("workbenchPrompt", ""),

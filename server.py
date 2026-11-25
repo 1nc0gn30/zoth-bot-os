@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -71,15 +71,15 @@ TOKEN_FILE = Path.home() / ".config" / "zoth" / "bot-os-token"
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB for base64 image uploads
 
 DAEMON_PROBES: list[dict[str, Any]] = [
-    {"id": "zoth-bolt", "name": "Zoth Bolt (bolt.diy)", "port": 5173, "path": "/api/health"},
-    {"id": "zoth-studio", "name": "Zoth Studio v2", "port": 3000, "path": "/"},
-    {"id": "hermes-gateway", "name": "Hermes / X-Connector", "port": 8152, "path": "/health"},
-    {"id": "chronicle-vault", "name": "Chronicle Vault", "port": 8161, "path": "/health"},
-    {"id": "zoth-agent-hub", "name": "Zoth Orchestrator / Comfy", "port": 8181, "path": "/"},
-    {"id": "azoth-local-agent", "name": "aZoth Local Agent", "port": 8136, "path": "/"},
-    {"id": "zoth-relay-mobile", "name": "Zoth Relay Mobile", "port": 8766, "path": "/"},
-    {"id": "zoth-vault-daemon", "name": "Zoth Vault Daemon", "port": 8787, "path": "/"},
-    {"id": "agy-gateway", "name": "AGY Model Gateway", "port": 18000, "path": "/v1/models"},
+    {"id": "zoth-bolt", "name": "Zoth Bolt (bolt.diy)", "port": 5173, "path": "/api/health", "tailscale_url": "https://zothos.tailb0828c.ts.net:5173"},
+    {"id": "zoth-studio", "name": "Zoth Studio v2", "port": 3000, "path": "/", "tailscale_url": ""},
+    {"id": "hermes-gateway", "name": "Hermes / X-Connector", "port": 8152, "path": "/health", "tailscale_url": ""},
+    {"id": "chronicle-vault", "name": "Chronicle Vault", "port": 8161, "path": "/health", "tailscale_url": ""},
+    {"id": "zoth-agent-hub", "name": "Zoth Orchestrator / Comfy", "port": 8181, "path": "/", "tailscale_url": "https://zothos.tailb0828c.ts.net:8181"},
+    {"id": "azoth-local-agent", "name": "aZoth Local Agent", "port": 8136, "path": "/", "tailscale_url": "https://zothos.tailb0828c.ts.net:8136"},
+    {"id": "zoth-relay-mobile", "name": "Zoth Relay Mobile", "port": 8766, "path": "/", "tailscale_url": ""},
+    {"id": "zoth-vault-daemon", "name": "Zoth Vault Daemon", "port": 8787, "path": "/", "tailscale_url": ""},
+    {"id": "agy-gateway", "name": "AGY Model Gateway", "port": 18000, "path": "/v1/models", "tailscale_url": ""},
 ]
 
 
@@ -143,6 +143,7 @@ def _probe_port(spec: dict[str, Any]) -> dict[str, Any]:
         "name": spec["name"],
         "port": port,
         "url": f"http://127.0.0.1:{port}",
+        "tailscale_url": str(spec.get("tailscale_url") or ""),
         "online": online,
         "http_status": http_status,
         "latency_ms": latency_ms,
