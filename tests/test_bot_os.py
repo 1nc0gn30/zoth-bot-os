@@ -87,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.6.0"
+    assert data["version"] == "1.7.0"
     assert "tailscale_url" in data
 
 
@@ -265,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.6.0"
+    assert data["version"] == "1.7.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -417,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "1.6.0"
+    assert data["version"] == "1.7.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -555,7 +555,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "1.6.0"
+    assert data["version"] == "1.7.0"
     ids = {m["id"] for m in data["macros"]}
     assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
 
@@ -824,9 +824,9 @@ def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
     st, ver = _http_json(live_server, "/api/app/version")
     assert st == 200
     assert ver["ok"] is True
-    assert ver["server_version"] == "1.6.0"
-    assert ver["apk_version"] == "1.6.0"
-    assert ver["apk_version_code"] == 8
+    assert ver["server_version"] == "1.7.0"
+    assert ver["apk_version"] == "1.7.0"
+    assert ver["apk_version_code"] == 9
     assert ver["apk_url"].endswith(".apk")
 
     ust, ures = _http_json(live_server, "/api/app/update", method="POST", body={"action": "rebuild-apk"})

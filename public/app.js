@@ -261,6 +261,16 @@
   // Theme & Navigation
   // --------------------------------------------------------------------------
 
+  function haptic(kind = 'tick') {
+    try {
+      if (window.ZothNative && typeof window.ZothNative.haptic === 'function') {
+        window.ZothNative.haptic(kind);
+      } else if (navigator.vibrate) {
+        navigator.vibrate(kind === 'confirm' ? 18 : 10);
+      }
+    } catch {}
+  }
+
   function applyTheme(theme) {
     state.theme = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -269,9 +279,13 @@
     if (metaTheme) metaTheme.setAttribute('content', state.theme === 'light' ? '#faf9f5' : '#0b0c10');
     const label = $('#desktop-theme-label');
     if (label) label.textContent = state.theme === 'light' ? 'Obsidian Dark' : 'Ivory Light';
+    try {
+      window.ZothNative?.setSystemBarTheme?.(state.theme === 'light');
+    } catch {}
   }
 
   function switchTab(tabName) {
+    if (state.tab !== tabName) haptic('tick');
     state.tab = tabName;
     $$('.view').forEach((v) => v.classList.toggle('is-active', v.id === `view-${tabName}`));
     $$('[data-tab]').forEach((btn) => {
@@ -744,12 +758,16 @@
     const shareText = (params.get('share_text') || params.get('text') || '').trim();
     const shareUrl = (params.get('share_url') || params.get('url') || '').trim();
     const rawTab = (params.get('tab') || '').trim().toLowerCase();
-    const validTabs = ['chat', 'convos', 'social', 'cove', 'system'];
+    const rawEngine = (params.get('engine') || '').trim().toLowerCase();
+    const validTabs = ['chat', 'bots', 'bolt', 'convos', 'social', 'cove', 'system'];
     const targetTab = validTabs.includes(rawTab) ? rawTab : '';
 
     const combinedParts = [shareTitle, shareText, shareUrl].filter(Boolean);
     const combined = combinedParts.join('\n\n');
 
+    if (['hermes', 'agy', 'cove'].includes(rawEngine)) {
+      setEngine(rawEngine);
+    }
     if (targetTab) {
       switchTab(targetTab);
     }
@@ -910,6 +928,8 @@
       else if (totTok) usageParts.push(`${totTok} tok`);
       actions.innerHTML = `
         <button type="button" class="ghost-btn ghost-btn--sm" data-msg-copy="${escapeHtml(m.id || '')}">Copy</button>
+        <button type="button" class="ghost-btn ghost-btn--sm" data-msg-speak="${escapeHtml(m.id || '')}">🔊 Listen</button>
+        <button type="button" class="ghost-btn ghost-btn--sm" data-msg-share="${escapeHtml(m.id || '')}">Share</button>
         <button type="button" class="ghost-btn ghost-btn--sm" data-msg-signal="${escapeHtml(m.id || '')}">Signal</button>
         ${state.activeBotId ? `<button type="button" class="ghost-btn ghost-btn--sm" data-msg-save-mem="${escapeHtml(m.id || '')}">Pin Mem</button>` : ''}
         ${usageParts.length ? `<span class="msg-usage-pill">${escapeHtml(usageParts.join(' · '))}</span>` : ''}
@@ -937,6 +957,9 @@
     $('#chat-stop-btn')?.classList.toggle('is-hidden', !isStreaming);
     const sendBtn = $('#chat-send-btn');
     if (sendBtn) sendBtn.disabled = isStreaming;
+    try {
+      window.ZothNative?.setKeepScreenOn?.(Boolean(isStreaming));
+    } catch {}
   }
 
   async function stopActiveChat() {
@@ -2839,6 +2862,42 @@
     });
     $('#convo-thread-body')?.addEventListener('click', handleCodeCopyClick);
 
+    // Mobile Deck Drawer toggle, Slash Command Bottom Sheet, Scroll Pill & Swipe Gestures
+    $('#mobile-deck-toggle')?.addEventListener('click', () => {
+      const drawer = $('#chat-deck-drawer');
+      const btn = $('#mobile-deck-toggle');
+      if (!drawer || !btn) return;
+      const open = drawer.classList.toggle('is-open');
+      btn.classList.toggle('is-open', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      haptic('tap');
+    });
+    $('#mobile-status-chip')?.addEventListener('click', () => {
+      const order = ['hermes', 'agy', 'cove'];
+      const next = order[(order.indexOf(state.engine) + 1) % order.length];
+      setEngine(next);
+      switchTab('chat');
+      toast(`Engine: ${next.toUpperCase()}`);
+    });
+    $('#chat-slash-btn')?.addEventListener('click', openSlashSheet);
+    $('#slash-sheet-close')?.addEventListener('click', closeSlashSheet);
+    $('#slash-sheet-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === $('#slash-sheet-backdrop')) closeSlashSheet();
+    });
+    $('#slash-sheet')?.addEventListener('click', handleSlashSheetClick);
+    $('#chat-scroll-bottom-btn')?.addEventListener('click', () => {
+      const feed = $('#chat-feed');
+      if (feed) feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
+      haptic('tick');
+    });
+    $('#chat-feed')?.addEventListener('scroll', () => {
+      const feed = $('#chat-feed');
+      const pill = $('#chat-scroll-bottom-btn');
+      if (!feed || !pill) return;
+      const distFromBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+      pill.classList.toggle('is-hidden', distFromBottom < 140);
+    }, { passive: true });
+
     // Refresh models & AGY execution options
     $('#refresh-models-btn')?.addEventListener('click', () => loadModels(true));
     $('#agy-mode-select')?.addEventListener('change', (e) => { state.agyMode = e.target.value || ''; });
@@ -4057,11 +4116,175 @@
     }
   }
 
+  let speakingMsgId = null;
+
+  function stopSpeakingNow() {
+    speakingMsgId = null;
+    try { window.ZothNative?.stopSpeaking?.(); } catch {}
+    try { window.speechSynthesis?.cancel?.(); } catch {}
+  }
+
+  function speakReplyText(msgId, text, btnEl) {
+    if (speakingMsgId === msgId) {
+      stopSpeakingNow();
+      if (btnEl) btnEl.textContent = '🔊 Listen';
+      return;
+    }
+    stopSpeakingNow();
+    speakingMsgId = msgId;
+    const plain = String(text || '').replace(/```[\s\S]*?```/g, ' code block ').replace(/[*#`_>]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (btnEl) btnEl.textContent = '■ Stop';
+    haptic('tap');
+    if (window.ZothNative && typeof window.ZothNative.speak === 'function') {
+      window.ZothNative.speak(plain);
+      return;
+    }
+    if ('speechSynthesis' in window) {
+      const u = new SpeechSynthesisUtterance(plain.slice(0, 2800));
+      u.onend = () => {
+        if (speakingMsgId === msgId) speakingMsgId = null;
+        if (btnEl) btnEl.textContent = '🔊 Listen';
+      };
+      window.speechSynthesis.speak(u);
+    } else {
+      toast('Read-aloud unavailable on this browser');
+      if (btnEl) btnEl.textContent = '🔊 Listen';
+    }
+  }
+
+  function openSlashSheet() {
+    const bd = $('#slash-sheet-backdrop');
+    if (!bd) return;
+    const botsGrid = $('#slash-bots-grid');
+    if (botsGrid) {
+      const items = ['<button type="button" class="slash-chip" data-slash-bot="">Global Deck (Auto-Bot)</button>'];
+      (state.bots || []).slice(0, 8).forEach((b) => {
+        items.push(`<button type="button" class="slash-chip" data-slash-bot="${escapeHtml(b.id)}">🤖 ${escapeHtml(b.name)}</button>`);
+      });
+      botsGrid.innerHTML = items.join('');
+    }
+    bd.classList.remove('is-hidden');
+    haptic('tap');
+  }
+
+  function closeSlashSheet() {
+    $('#slash-sheet-backdrop')?.classList.add('is-hidden');
+  }
+
+  function handleSlashSheetClick(e) {
+    const modelBtn = e.target.closest('[data-slash-model]');
+    if (modelBtn) {
+      const [eng, mod] = String(modelBtn.dataset.slashModel || '').split(':');
+      if (eng) setEngine(eng);
+      if (mod) {
+        state.model = mod;
+        populateModelSelect();
+      }
+      closeSlashSheet();
+      haptic('confirm');
+      toast(`Switched to ${(eng || '').toUpperCase()} · ${mod || 'default'}`);
+      return;
+    }
+    const botBtn = e.target.closest('[data-slash-bot]');
+    if (botBtn) {
+      setActiveBotId(botBtn.dataset.slashBot || '', false);
+      closeSlashSheet();
+      haptic('confirm');
+      return;
+    }
+    const actBtn = e.target.closest('[data-slash-action]');
+    if (!actBtn) return;
+    const act = actBtn.dataset.slashAction;
+    closeSlashSheet();
+    haptic('confirm');
+    if (act === 'sync-vault') {
+      syncChronicleVault();
+    } else if (act === 'fleet-brief') {
+      switchTab('chat');
+      sendChatMessage('Give me a concise daemon fleet, CPU/RAM/GPU thermal, and Netlify status brief.');
+    } else if (act === 'open-bolt') {
+      switchTab('bolt');
+    } else if (act === 'signal-last') {
+      const lastAsst = [...state.messages].reverse().find((m) => m.role !== 'user' && m.text);
+      if (!lastAsst) return toast('No assistant reply to send yet');
+      apiJson('/api/signal/notify', {
+        method: 'POST',
+        body: { text: `[Zoth Bot · ${(lastAsst.engine || state.engine).toUpperCase()}]\n${lastAsst.text.slice(0, 1200)}` }
+      }).then(() => toast('Sent last reply to Signal')).catch((err) => toast(`Signal failed: ${err.message}`));
+    } else if (act === 'check-update') {
+      switchTab('system');
+      checkAppUpdate(true);
+    } else if (act === 'new-thread') {
+      startNewThread(false);
+    }
+  }
+
+  function initMobileGestures() {
+    const tabOrder = ['chat', 'bots', 'bolt', 'convos', 'social', 'cove', 'system'];
+    let sx = 0, sy = 0, st = 0, valid = false;
+    const ws = $('#workspace');
+    ws?.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target;
+      if (target?.closest('input, textarea, select, pre, code, iframe, .bolt-preview-stage, .slash-sheet')) {
+        valid = false;
+        return;
+      }
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      st = Date.now();
+      valid = true;
+    }, { passive: true });
+    ws?.addEventListener('touchend', (e) => {
+      if (!valid || !e.changedTouches.length) return;
+      valid = false;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      const dt = Date.now() - st;
+      if (dt > 500 || Math.abs(dx) < 82 || Math.abs(dx) < Math.abs(dy) * 2.2) return;
+      const idx = tabOrder.indexOf(state.tab);
+      if (idx === -1) return;
+      const nextIdx = dx < 0 ? Math.min(tabOrder.length - 1, idx + 1) : Math.max(0, idx - 1);
+      if (nextIdx !== idx) switchTab(tabOrder[nextIdx]);
+    }, { passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        loadSystemStatus();
+        checkAppUpdate(false);
+      }
+    });
+  }
+
   async function handleChatMessageAction(e) {
     const copyBtn = e.target.closest('[data-msg-copy]');
     if (copyBtn) {
       const msg = state.messages.find((m) => m.id === copyBtn.dataset.msgCopy);
-      if (msg?.text) copyText(msg.text, 'Reply copied');
+      if (msg?.text) {
+        haptic('tap');
+        copyText(msg.text, 'Reply copied');
+      }
+      return;
+    }
+    const speakBtn = e.target.closest('[data-msg-speak]');
+    if (speakBtn) {
+      const msg = state.messages.find((m) => m.id === speakBtn.dataset.msgSpeak);
+      if (msg?.text) speakReplyText(msg.id, msg.text, speakBtn);
+      return;
+    }
+    const shareBtn = e.target.closest('[data-msg-share]');
+    if (shareBtn) {
+      const msg = state.messages.find((m) => m.id === shareBtn.dataset.msgShare);
+      if (!msg?.text) return;
+      haptic('tap');
+      const title = `Zoth Bot (${(msg.engine || state.engine).toUpperCase()})`;
+      if (window.ZothNative && typeof window.ZothNative.shareText === 'function') {
+        window.ZothNative.shareText(title, msg.text);
+      } else if (navigator.share) {
+        navigator.share({ title, text: msg.text }).catch(() => {});
+      } else {
+        copyText(msg.text, 'Copied for sharing');
+      }
       return;
     }
     const sigBtn = e.target.closest('[data-msg-signal]');
@@ -4351,6 +4574,7 @@
     loadThreads(true);
     loadSystemStatus();
     checkAppUpdate(false);
+    initMobileGestures();
     registerServiceWorker();
   }
 

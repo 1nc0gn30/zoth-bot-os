@@ -20,9 +20,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
 import android.text.TextUtils;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
@@ -74,10 +77,11 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_AUTH_TOKEN = "auth_token";
     private static final String DEFAULT_SERVER_URL = "https://zothos.tailb0828c.ts.net:8190";
-    private static final String APP_VERSION_NAME = "1.6.0";
-    private static final int APP_VERSION_CODE = 8;
+    private static final String APP_VERSION_NAME = "1.7.0";
+    private static final int APP_VERSION_CODE = 9;
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
+    private static final String ACTION_SHORTCUT = "tech.nullai.zothbotos.SHORTCUT";
 
     private WebView webView;
     private ProgressBar progressBar;
@@ -100,6 +104,9 @@ public class MainActivity extends AppCompatActivity {
     private PermissionRequest pendingPermissionRequest;
     private boolean hasLoadError = false;
     private long lastBackPressedMs = 0L;
+    private TextToSpeech ttsEngine;
+    private boolean ttsReady = false;
+    private String pendingTtsText = null;
 
     private final Runnable autoReconnectRunnable = () -> {
         if (!isFinishing() && !isDestroyed()
@@ -253,7 +260,22 @@ public class MainActivity extends AppCompatActivity {
 
     @Nullable
     private String buildShareTargetUrl(@Nullable Intent intent) {
-        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
+        if (intent == null) {
+            return null;
+        }
+        if (ACTION_SHORTCUT.equals(intent.getAction())) {
+            String tab = intent.getStringExtra("tab");
+            String engine = intent.getStringExtra("engine");
+            Uri.Builder b = Uri.parse(getServerUrl()).buildUpon();
+            if (!TextUtils.isEmpty(tab)) {
+                b.appendQueryParameter("tab", tab);
+            }
+            if (!TextUtils.isEmpty(engine)) {
+                b.appendQueryParameter("engine", engine);
+            }
+            return b.build().toString();
+        }
+        if (!Intent.ACTION_SEND.equals(intent.getAction())) {
             return null;
         }
         String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
@@ -400,12 +422,55 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void configureSystemBars() {
-        getWindow().setStatusBarColor(Color.parseColor("#0B0C10"));
-        getWindow().setNavigationBarColor(Color.parseColor("#0B0C10"));
+        applySystemBarTheme(false);
+    }
+
+    private void applySystemBarTheme(boolean isLight) {
+        int color = Color.parseColor(isLight ? "#FAF9F5" : "#0B0C10");
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
         WindowInsetsControllerCompat controller =
                 new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
-        controller.setAppearanceLightStatusBars(false);
-        controller.setAppearanceLightNavigationBars(false);
+        controller.setAppearanceLightStatusBars(isLight);
+        controller.setAppearanceLightNavigationBars(isLight);
+    }
+
+    private void speakTextNative(String text) {
+        if (TextUtils.isEmpty(text)) {
+            return;
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() > 3500) {
+            trimmed = trimmed.substring(0, 3500);
+        }
+        if (ttsEngine == null) {
+            pendingTtsText = trimmed;
+            ttsEngine = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsEngine.setLanguage(Locale.US);
+                    ttsReady = true;
+                    if (!TextUtils.isEmpty(pendingTtsText)) {
+                        String toSpeak = pendingTtsText;
+                        pendingTtsText = null;
+                        ttsEngine.speak(toSpeak, TextToSpeech.QUEUE_FLUSH, null, "zoth_reply");
+                    }
+                }
+            });
+        } else if (ttsReady) {
+            ttsEngine.speak(trimmed, TextToSpeech.QUEUE_FLUSH, null, "zoth_reply");
+        } else {
+            pendingTtsText = trimmed;
+        }
+    }
+
+    private void stopSpeakingNative() {
+        pendingTtsText = null;
+        if (ttsEngine != null) {
+            try {
+                ttsEngine.stop();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void reloadOrReconnect() {
@@ -908,7 +973,16 @@ public class MainActivity extends AppCompatActivity {
         }
         if (webView != null) {
             webView.removeCallbacks(autoReconnectRunnable);
+            webView.removeCallbacks(vpnReconnectRunnable);
             webView.destroy();
+        }
+        if (ttsEngine != null) {
+            try {
+                ttsEngine.stop();
+                ttsEngine.shutdown();
+            } catch (Exception ignored) {
+            }
+            ttsEngine = null;
         }
         super.onDestroy();
     }
@@ -1076,6 +1150,65 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void installApkUpdate(String apkUrl) {
             downloadAndInstallApk(apkUrl);
+        }
+
+        @JavascriptInterface
+        public void haptic(String kind) {
+            runOnUiThread(() -> {
+                if (webView == null) return;
+                int feedback = HapticFeedbackConstants.CLOCK_TICK;
+                if ("confirm".equalsIgnoreCase(kind) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    feedback = HapticFeedbackConstants.CONFIRM;
+                } else if ("reject".equalsIgnoreCase(kind) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    feedback = HapticFeedbackConstants.REJECT;
+                } else if ("tap".equalsIgnoreCase(kind)) {
+                    feedback = HapticFeedbackConstants.KEYBOARD_TAP;
+                }
+                webView.performHapticFeedback(feedback);
+            });
+        }
+
+        @JavascriptInterface
+        public void shareText(String title, String text) {
+            if (TextUtils.isEmpty(text)) return;
+            runOnUiThread(() -> {
+                Intent share = new Intent(Intent.ACTION_SEND);
+                share.setType("text/plain");
+                if (!TextUtils.isEmpty(title)) {
+                    share.putExtra(Intent.EXTRA_SUBJECT, title);
+                }
+                share.putExtra(Intent.EXTRA_TEXT, text);
+                try {
+                    startActivity(Intent.createChooser(share, "Share from Zoth Bot OS"));
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setKeepScreenOn(boolean keepOn) {
+            runOnUiThread(() -> {
+                if (keepOn) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setSystemBarTheme(boolean isLight) {
+            runOnUiThread(() -> applySystemBarTheme(isLight));
+        }
+
+        @JavascriptInterface
+        public void speak(String text) {
+            runOnUiThread(() -> speakTextNative(text));
+        }
+
+        @JavascriptInterface
+        public void stopSpeaking() {
+            runOnUiThread(MainActivity.this::stopSpeakingNative);
         }
     }
 }

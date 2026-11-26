@@ -17,4 +17,12 @@
     <string name="cd_server_settings">Server settings</string>
     <string name="cd_refresh_reconnect">Refresh or reconnect</string>
     <string name="toast_back_again">Press back again to exit Zoth Bot OS</string>
+    <string name="shortcut_agy_short">AGY Chat</string>
+    <string name="shortcut_agy_long">New AGY Agent Chat</string>
+    <string name="shortcut_bolt_short">Zoth Bolt</string>
+    <string name="shortcut_bolt_long">Open Zoth Bolt Factory</string>
+    <string name="shortcut_bots_short">Project Bots</string>
+    <string name="shortcut_bots_long">Open Project Bots</string>
+    <string name="shortcut_sys_short">System</string>
+    <string name="shortcut_sys_long">System &amp; App Updates</string>
 </resources>

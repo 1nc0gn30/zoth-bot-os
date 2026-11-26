@@ -40,8 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.6.0"
-APK_VERSION_CODE = 8
+VERSION = "1.7.0"
+APK_VERSION_CODE = 9
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -443,11 +443,11 @@ def _build_app_version_info() -> dict[str, Any]:
         "git_commit": git_commit,
         "git_subject": git_subject,
         "changelog": [
-            "All 27+ AGY models unlocked (Gemini 4 Neon/Carbon/Argon/Hydrogen, Orchestrators, Claude Opus & Sonnet 5.5, GPT-OSS 120B)",
-            "Fixed AGY --effort conflict errors, AGY step_update streaming, and Hermes duplicate reply text",
-            "Added AGY execution controls (Effort, Mode, Workspace CWD, Sandbox, Auto-Approve) + token telemetry",
-            "In-app 1-tap OTA Android APK updater + host APK rebuild & service update",
-            "Enhanced all 7 tools: AI X Drafts, Cove Live HTTP Ping, Bolt Inline Preview Drawer, Convos AGY/Hermes Resume & Bot Promote, Signal Notify",
+            "Mobile-first collapsible Deck Controls drawer (gives >75% screen space to conversation feed)",
+            "Mobile Slash Command & Frontier Model Quick-Switch bottom sheet (/)",
+            "Android native Haptics, Share Sheet, Text-to-Speech Read-Aloud, Keep-Screen-On during streaming, Dynamic Light/Dark System Bars & Home-Screen App Shortcuts",
+            "Horizontal swipe tab navigation + floating Jump-to-Latest pill + foreground auto-refresh",
+            "All 27+ AGY models, conflict-free AGY streaming, and 1-tap Android OTA self-updater",
         ],
         "timestamp": time.time(),
     }

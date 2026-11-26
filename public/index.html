@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.6.0</div>
+          <div class="brand-sub">DECK · v1.7.0</div>
         </div>
       </div>
 
@@ -135,78 +135,81 @@
                     <option value="">Loading models…</option>
                   </select>
                   <button class="ghost-btn ghost-btn--sm" type="button" id="refresh-models-btn" title="Refresh live model catalog (AGY, Hermes, Ollama)">↻</button>
+                  <button class="ghost-btn ghost-btn--sm mobile-only mobile-deck-toggle" type="button" id="mobile-deck-toggle" aria-expanded="false" aria-controls="chat-deck-drawer" title="Show/hide AGY options, Project Bot, and Threads">⚙ Deck</button>
                 </div>
               </div>
 
-              <div class="toolbar-meta">
-                <div class="agy-options-bar is-hidden" id="agy-options-bar" role="group" aria-label="AGY Execution Options">
-                  <div class="reasoning-group" id="reasoning-group" role="group" aria-label="AGY Reasoning Effort">
-                    <span class="meta-label">EFFORT</span>
-                    <button class="pill-btn is-active" type="button" data-effort="auto">Auto</button>
-                    <button class="pill-btn" type="button" data-effort="low">Low</button>
-                    <button class="pill-btn" type="button" data-effort="medium">Med</button>
-                    <button class="pill-btn" type="button" data-effort="high">High</button>
-                    <button class="pill-btn" type="button" data-effort="xhigh">XHigh</button>
+              <div class="chat-deck-drawer" id="chat-deck-drawer">
+                <div class="toolbar-meta">
+                  <div class="agy-options-bar is-hidden" id="agy-options-bar" role="group" aria-label="AGY Execution Options">
+                    <div class="reasoning-group" id="reasoning-group" role="group" aria-label="AGY Reasoning Effort">
+                      <span class="meta-label">EFFORT</span>
+                      <button class="pill-btn is-active" type="button" data-effort="auto">Auto</button>
+                      <button class="pill-btn" type="button" data-effort="low">Low</button>
+                      <button class="pill-btn" type="button" data-effort="medium">Med</button>
+                      <button class="pill-btn" type="button" data-effort="high">High</button>
+                      <button class="pill-btn" type="button" data-effort="xhigh">XHigh</button>
+                    </div>
+
+                    <label class="agy-mini-field">
+                      <span class="meta-label">MODE</span>
+                      <select class="select-control select-control--sm" id="agy-mode-select" aria-label="AGY execution mode">
+                        <option value="">Default</option>
+                        <option value="accept-edits">Accept Edits</option>
+                        <option value="plan">Plan Only</option>
+                      </select>
+                    </label>
+
+                    <label class="agy-mini-field">
+                      <span class="meta-label">CWD</span>
+                      <select class="select-control select-control--sm" id="agy-cwd-select" aria-label="AGY workspace directory">
+                        <option value="">Auto / Home (~)</option>
+                        <option value="/home/zoth/NullAITech">~/NullAITech</option>
+                        <option value="/home/zoth/NullAITech/zoth-bot-os">~/NullAITech/zoth-bot-os</option>
+                        <option value="/home/zoth/NullAITech/bolt.diy">~/NullAITech/bolt.diy</option>
+                        <option value="/home/zoth/NullAITech/zoth-studio-v2">~/NullAITech/zoth-studio-v2</option>
+                        <option value="/home/zoth/NullAITech/vb-bin-butler">~/NullAITech/vb-bin-butler</option>
+                      </select>
+                    </label>
+
+                    <button class="pill-btn is-active" type="button" id="agy-auto-approve-toggle" aria-pressed="true" title="Pass --dangerously-skip-permissions for autonomous headless tool calls">Auto-Approve</button>
+                    <button class="pill-btn" type="button" id="agy-sandbox-toggle" aria-pressed="false" title="Run AGY with --sandbox terminal restrictions">Sandbox</button>
                   </div>
 
-                  <label class="agy-mini-field">
-                    <span class="meta-label">MODE</span>
-                    <select class="select-control select-control--sm" id="agy-mode-select" aria-label="AGY execution mode">
-                      <option value="">Default</option>
-                      <option value="accept-edits">Accept Edits</option>
-                      <option value="plan">Plan Only</option>
-                    </select>
-                  </label>
+                  <div class="session-badge is-hidden" id="session-badge">
+                    <span class="meta-label">SESSION</span>
+                    <code id="session-id-text"></code>
+                    <button class="badge-close" type="button" id="clear-session-btn" aria-label="Start new session" title="Start new session">×</button>
+                  </div>
 
-                  <label class="agy-mini-field">
-                    <span class="meta-label">CWD</span>
-                    <select class="select-control select-control--sm" id="agy-cwd-select" aria-label="AGY workspace directory">
-                      <option value="">Auto / Home (~)</option>
-                      <option value="/home/zoth/NullAITech">~/NullAITech</option>
-                      <option value="/home/zoth/NullAITech/zoth-bot-os">~/NullAITech/zoth-bot-os</option>
-                      <option value="/home/zoth/NullAITech/bolt.diy">~/NullAITech/bolt.diy</option>
-                      <option value="/home/zoth/NullAITech/zoth-studio-v2">~/NullAITech/zoth-studio-v2</option>
-                      <option value="/home/zoth/NullAITech/vb-bin-butler">~/NullAITech/vb-bin-butler</option>
-                    </select>
-                  </label>
-
-                  <button class="pill-btn is-active" type="button" id="agy-auto-approve-toggle" aria-pressed="true" title="Pass --dangerously-skip-permissions for autonomous headless tool calls">Auto-Approve</button>
-                  <button class="pill-btn" type="button" id="agy-sandbox-toggle" aria-pressed="false" title="Run AGY with --sandbox terminal restrictions">Sandbox</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="export-chat-btn" title="Export chat history as Markdown">Export .md</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="new-chat-btn" title="Clear saved chat history">Clear Chat</button>
                 </div>
 
-                <div class="session-badge is-hidden" id="session-badge">
-                  <span class="meta-label">SESSION</span>
-                  <code id="session-id-text"></code>
-                  <button class="badge-close" type="button" id="clear-session-btn" aria-label="Start new session" title="Start new session">×</button>
+                <!-- Project Bot Context & Auto-Bot Bar -->
+                <div class="bot-context-bar" id="bot-context-bar" aria-label="Active Project Bot">
+                  <span class="meta-label threads-label">BOT</span>
+                  <label class="sr-only" for="chat-bot-select">Project Bot</label>
+                  <select class="select-control select-control--sm thread-select" id="chat-bot-select" aria-label="Select Project Bot">
+                    <option value="">Global Deck (Auto-detect projects)</option>
+                  </select>
+                  <button class="pill-btn is-active" type="button" id="chat-autobot-toggle" aria-pressed="true" title="Automatically spawn or route to a Project Bot when a project is detected">Auto-Bot: ON</button>
+                  <button class="ghost-btn ghost-btn--sm is-hidden" type="button" id="chat-bot-memory-chip" title="Inspect this bot's tagged memories">bot:project</button>
                 </div>
 
-                <button class="ghost-btn ghost-btn--sm" type="button" id="export-chat-btn" title="Export chat history as Markdown">Export .md</button>
-                <button class="ghost-btn ghost-btn--sm" type="button" id="new-chat-btn" title="Clear saved chat history">Clear Chat</button>
+                <!-- Synced Threads Bar (Cross-Device /api/threads) -->
+                <div class="threads-bar" id="threads-bar" aria-label="Synced chat threads">
+                  <span class="meta-label threads-label">THREADS</span>
+                  <label class="sr-only" for="thread-select">Synced thread</label>
+                  <select class="select-control select-control--sm thread-select" id="thread-select" aria-label="Select synced chat thread">
+                    <option value="">New unsaved thread</option>
+                  </select>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="thread-new-btn" title="Start a new synced thread">+ New</button>
+                  <button class="ghost-btn ghost-btn--sm thread-delete-btn" type="button" id="thread-delete-btn" aria-label="Delete selected thread" title="Delete selected thread">🗑</button>
+                </div>
               </div>
             </div>
-
-            <!-- Project Bot Context & Auto-Bot Bar -->
-            <div class="bot-context-bar" id="bot-context-bar" aria-label="Active Project Bot">
-              <span class="meta-label threads-label">BOT</span>
-              <label class="sr-only" for="chat-bot-select">Project Bot</label>
-              <select class="select-control select-control--sm thread-select" id="chat-bot-select" aria-label="Select Project Bot">
-                <option value="">Global Deck (Auto-detect projects)</option>
-              </select>
-              <button class="pill-btn is-active" type="button" id="chat-autobot-toggle" aria-pressed="true" title="Automatically spawn or route to a Project Bot when a project is detected">Auto-Bot: ON</button>
-              <button class="ghost-btn ghost-btn--sm is-hidden" type="button" id="chat-bot-memory-chip" title="Inspect this bot's tagged memories">bot:project</button>
-            </div>
             <div class="autobot-notice is-hidden" id="chat-autobot-notice" role="status"></div>
-
-            <!-- Synced Threads Bar (Cross-Device /api/threads) -->
-            <div class="threads-bar" id="threads-bar" aria-label="Synced chat threads">
-              <span class="meta-label threads-label">THREADS</span>
-              <label class="sr-only" for="thread-select">Synced thread</label>
-              <select class="select-control select-control--sm thread-select" id="thread-select" aria-label="Select synced chat thread">
-                <option value="">New unsaved thread</option>
-              </select>
-              <button class="ghost-btn ghost-btn--sm" type="button" id="thread-new-btn" title="Start a new synced thread">+ New</button>
-              <button class="ghost-btn ghost-btn--sm thread-delete-btn" type="button" id="thread-delete-btn" aria-label="Delete selected thread" title="Delete selected thread">🗑</button>
-            </div>
 
             <div class="chat-feed" id="chat-feed" aria-live="polite">
               <div class="chat-empty" id="chat-empty">
@@ -224,9 +227,11 @@
             </div>
 
             <div class="chat-composer-wrap">
+              <button class="scroll-bottom-pill is-hidden" type="button" id="chat-scroll-bottom-btn" aria-label="Scroll to latest message">↓ Latest</button>
               <div class="attachments-bar is-hidden" id="chat-attachments"></div>
               <form class="chat-composer" id="chat-form">
                 <input type="file" id="chat-file-input" class="sr-only" multiple accept="image/*,video/*,audio/*,.pdf,.txt,.md,.json,.csv">
+                <button class="icon-btn composer-slash" type="button" id="chat-slash-btn" aria-label="Open quick commands and model switcher" title="Quick commands (/)">/</button>
                 <button class="icon-btn composer-attach" type="button" id="chat-attach-btn" aria-label="Attach photo, video, or file" title="Attach media">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
@@ -918,7 +923,7 @@
                   <span class="eyebrow">IN-APP SELF-UPDATE &amp; ANDROID OTA</span>
                   <h2 class="card-title">Update Zoth Bot OS Directly From App</h2>
                 </div>
-                <span class="status-pill is-ok" id="app-update-pill">v1.6.0</span>
+                <span class="status-pill is-ok" id="app-update-pill">v1.7.0</span>
               </div>
               <div class="update-meta-row" id="app-update-meta">
                 <span>Checking installed shell vs host release…</span>
@@ -958,7 +963,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.6.0.apk" download="zoth-bot-os-v1.6.0.apk">Download Android APK v1.6.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.7.0.apk" download="zoth-bot-os-v1.7.0.apk">Download Android APK v1.7.0</a>
                   </div>
                 </div>
               </div>
@@ -1156,6 +1161,48 @@
         <span>System</span>
       </button>
     </nav>
+  </div>
+
+  <!-- Mobile-First Slash Command & Frontier Model Quick-Switch Sheet -->
+  <div class="slash-sheet-backdrop is-hidden" id="slash-sheet-backdrop" role="dialog" aria-modal="true" aria-label="Quick Commands and Model Switcher">
+    <div class="slash-sheet" id="slash-sheet">
+      <div class="slash-sheet-handle" aria-hidden="true"></div>
+      <div class="panel-head" style="margin-bottom:8px;">
+        <div>
+          <span class="eyebrow">QUICK COMMAND PALETTE</span>
+          <h2 class="card-title">Switch Models, Bots &amp; Actions</h2>
+        </div>
+        <button class="ghost-btn ghost-btn--sm" type="button" id="slash-sheet-close">Close</button>
+      </div>
+      <div class="slash-section">
+        <div class="eyebrow" style="margin-bottom:6px;">FRONTIER AGY MODELS</div>
+        <div class="slash-chip-grid">
+          <button type="button" class="slash-chip" data-slash-model="agy:gemini-4-neon-high">⚡ Gemini 4 Neon (High)</button>
+          <button type="button" class="slash-chip" data-slash-model="agy:claude-opus-5-5-high">◈ Claude Opus 5.5 (High)</button>
+          <button type="button" class="slash-chip" data-slash-model="agy:claude-sonnet-5-5-high">✦ Claude Sonnet 5.5 (High)</button>
+          <button type="button" class="slash-chip" data-slash-model="agy:gemini-pro-orchestrator-neon">◎ Orchestrator (Neon)</button>
+          <button type="button" class="slash-chip" data-slash-model="agy:gemini-3.8-flash-high">▸ Gemini 3.8 Flash (High)</button>
+          <button type="button" class="slash-chip" data-slash-model="hermes:gemini-3.8-flash-high">● Hermes Default</button>
+        </div>
+      </div>
+      <div class="slash-section">
+        <div class="eyebrow" style="margin-bottom:6px;">INSTANT MOBILE ACTIONS</div>
+        <div class="slash-chip-grid">
+          <button type="button" class="slash-chip" data-slash-action="sync-vault">↻ Sync Chronicle Vault</button>
+          <button type="button" class="slash-chip" data-slash-action="fleet-brief">⚡ Fleet Health Brief</button>
+          <button type="button" class="slash-chip" data-slash-action="open-bolt">⚡ Local Biz 1-Shot Factory</button>
+          <button type="button" class="slash-chip" data-slash-action="signal-last">✉ Send Last Reply to Signal</button>
+          <button type="button" class="slash-chip" data-slash-action="check-update">⬆ Check / Install Update</button>
+          <button type="button" class="slash-chip" data-slash-action="new-thread">+ Start Fresh Thread</button>
+        </div>
+      </div>
+      <div class="slash-section" id="slash-bots-section">
+        <div class="eyebrow" style="margin-bottom:6px;">ACTIVE PROJECT BOTS</div>
+        <div class="slash-chip-grid" id="slash-bots-grid">
+          <button type="button" class="slash-chip" data-slash-bot="">Global Deck (Auto-Bot)</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
