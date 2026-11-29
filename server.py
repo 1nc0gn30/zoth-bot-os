@@ -1159,6 +1159,9 @@ def _run_quick_macro(macro_id: str, server_port: int = 8190) -> tuple[int, dict[
 
 class ZothBotHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Neutral banner (no interpreter fingerprint).
+    server_version = "ZothBotOS"
+    sys_version = ""
 
     def log_message(self, format: str, *args: Any) -> None:
         ts = time.strftime("%H:%M:%S")
@@ -1200,10 +1203,52 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": "unauthorized", "message": "Valid Bearer token or ?token= required"}, HTTPStatus.UNAUTHORIZED)
         return False
 
+    def _is_loopback_origin(self, origin: str) -> bool:
+        """Loopback-only CORS echo (no wildcard anywhere). Same-origin
+        tailnet fetches need no CORS headers; cross-origin callers must be
+        loopback (studio iframe)."""
+        if not origin:
+            return False
+        try:
+            host = urllib.parse.urlparse(origin).hostname or ""
+        except Exception:
+            return False
+        return host in {"127.0.0.1", "localhost", "::1"} or host.endswith(".zoth")
+
     def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin") or ""
+        if self._is_loopback_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+    def _security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+
+    def _is_allowed_host(self) -> bool:
+        """Host allowlist: loopback + .zoth + tailnet (.ts.net / 100.64/10).
+        The daemon intentionally also serves the Tailnet interface, so the
+        tailnet identity space is allowed explicitly — never a bare wildcard."""
+        host = (self.headers.get("Host") or "").split(":")[0].strip("[]").lower()
+        if not host:
+            return False
+        if host in {"127.0.0.1", "localhost", "::1"} or host.endswith((".zoth", ".ts.net")):
+            return True
+        try:
+            import ipaddress
+            # NOTE: ip.is_private is False for CGNAT on some stdlib versions,
+            # so test 100.64/10 membership directly — it is the whole rule.
+            return ipaddress.ip_address(host) in ipaddress.ip_network("100.64.0.0/10")
+        except ValueError:
+            return False
+
+    def _guard_host(self) -> bool:
+        if self._is_allowed_host():
+            return True
+        self._send_json({"ok": False, "error": "forbidden"}, HTTPStatus.FORBIDDEN)
+        return False
 
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1212,6 +1257,7 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -1281,6 +1327,7 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(size))
             self.send_header("Accept-Ranges", "bytes")
+            self._security_headers()
             self.end_headers()
             return
         data = target.read_bytes()
@@ -1289,6 +1336,7 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Accept-Ranges", "bytes")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(data)
 
@@ -1313,6 +1361,7 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(resp_body)))
                 self.send_header("Cache-Control", "no-store")
+                self._security_headers()
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(resp_body)
@@ -1322,6 +1371,7 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.send_header("Content-Type", exc.headers.get("Content-Type", "application/json"))
             self.send_header("Content-Length", str(len(err_body)))
+            self._security_headers()
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(err_body)
@@ -1738,9 +1788,12 @@ class ZothBotHandler(BaseHTTPRequestHandler):
     # ---- HTTP Verbs ----
 
     def do_OPTIONS(self) -> None:
+        if not self._guard_host():
+            return
         self.send_response(HTTPStatus.NO_CONTENT)
         self._send_cors_headers()
         self.send_header("Content-Length", "0")
+        self._security_headers()
         self.end_headers()
 
     def do_HEAD(self) -> None:
@@ -1748,6 +1801,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        if not self._guard_host():
+            return
         if not self._check_auth(parsed):
             return
 
@@ -1876,6 +1931,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        if not self._guard_host():
+            return
         if not self._check_auth(parsed):
             return
 
@@ -2157,6 +2214,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        if not self._guard_host():
+            return
         if not self._check_auth(parsed):
             return
         if parsed.path.startswith("/api/threads/"):

@@ -820,6 +820,55 @@ def test_agy_full_model_catalog_and_conflict_free_effort(live_server: str) -> No
     assert job_h.resolved_session_id == "local-abc123"
 
 
+def _raw_request(port: int, method: str, path: str, headers: dict) -> tuple[int, dict]:
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.putrequest(method, path, skip_host=True)
+    for k, v in headers.items():
+        conn.putheader(k, v)
+    conn.endheaders()
+    resp = conn.getresponse()
+    body = resp.read()
+    out = (resp.status, dict(resp.getheaders()))
+    conn.close()
+    return out
+
+
+def test_host_allowlist_blocks_evil_host(live_server: str) -> None:
+    port = int(live_server.rsplit(":", 1)[1])
+    code, _ = _raw_request(port, "GET", "/health", {"Host": "evil.example.com"})
+    assert code == 403
+    code, _ = _raw_request(port, "GET", "/api/threads", {"Host": "169.254.169.254"})
+    assert code == 403
+    code, _ = _raw_request(port, "GET", "/health", {"Host": "zothos.tailb0828c.ts.net:8190"})
+    assert code == 200
+    # Tailnet CGNAT range explicitly allowed; other private ranges are not.
+    code, _ = _raw_request(port, "GET", "/health", {"Host": "100.99.99.99:8190"})
+    assert code == 200
+    code, _ = _raw_request(port, "GET", "/health", {"Host": "192.168.1.10:8190"})
+    assert code == 403
+
+
+def test_cors_echoes_loopback_only(live_server: str) -> None:
+    st, _ = _http_json(live_server, "/health", headers={"Origin": "http://127.0.0.1:3000"})
+    assert st == 200
+    port = int(live_server.rsplit(":", 1)[1])
+    _, headers = _raw_request(port, "GET", "/health", {"Host": "127.0.0.1", "Origin": "http://127.0.0.1:3000"})
+    assert headers.get("Access-Control-Allow-Origin") == "http://127.0.0.1:3000"
+    assert headers.get("Vary") == "Origin"
+    _, headers = _raw_request(port, "GET", "/health", {"Host": "127.0.0.1", "Origin": "https://evil.example.com"})
+    assert "Access-Control-Allow-Origin" not in headers
+
+
+def test_security_headers_and_neutral_banner(live_server: str) -> None:
+    port = int(live_server.rsplit(":", 1)[1])
+    _, headers = _raw_request(port, "GET", "/health", {"Host": "127.0.0.1"})
+    assert headers.get("X-Content-Type-Options") == "nosniff"
+    assert headers.get("Referrer-Policy") == "no-referrer"
+    assert "Python" not in headers.get("Server", "")
+    assert "BaseHTTP" not in headers.get("Server", "")
+
+
 def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
     st, ver = _http_json(live_server, "/api/app/version")
     assert st == 200
