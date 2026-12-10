@@ -73,11 +73,22 @@ public class AppPreferencesTest {
 
     @Test
     public void formatWidgetStatus_uppercasesAndTruncatesCleanly() {
-        assertEquals("v2.0.0 · READY", AppPreferences.formatWidgetStatus(""));
+        assertEquals("v2.1.0 · READY", AppPreferences.formatWidgetStatus(""));
         assertEquals("10/10 DAEMONS LIVE", AppPreferences.formatWidgetStatus("  10/10   daemons live  "));
         String longStatus = AppPreferences.formatWidgetStatus("This is an extraordinarily long status string for a small widget");
         assertTrue(longStatus.length() <= 26);
         assertTrue(longStatus.endsWith("…"));
+    }
+
+    @Test
+    public void formatOfflineSnapshot_normalizesMetaAndTruncatesBody() {
+        assertEquals("", AppPreferences.formatOfflineSnapshotMeta(null));
+        assertEquals("AGY · 10/10 live · RAM 42%", AppPreferences.formatOfflineSnapshotMeta("  AGY · 10/10   live · RAM 42%  "));
+        StringBuilder huge = new StringBuilder();
+        for (int i = 0; i < 300; i++) huge.append("0123456789");
+        String bounded = AppPreferences.formatOfflineSnapshotBody(huge.toString());
+        assertTrue(bounded.length() <= 2200);
+        assertTrue(bounded.endsWith("…"));
     }
 
     @Test

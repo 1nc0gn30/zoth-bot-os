@@ -3787,3 +3787,180 @@ body.is-android-shell.is-android-chrome-hidden .mobile-header {
     justify-content: flex-end;
   }
 }
+
+/* ==========================================================================
+   v2.1.0 — Live Telemetry Sparklines & Multi-Engine Split Compare
+   ========================================================================== */
+.telemetry-sparklines-card {
+  margin-bottom: 14px;
+}
+
+.sparklines-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .sparklines-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sparkline-panel {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sparkline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sparkline-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+}
+
+.sparkline-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.sparkline-svg {
+  width: 100%;
+  height: 48px;
+  display: block;
+}
+
+.sparkline-foot {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.compare-card {
+  max-width: 1040px;
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.compare-prompt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.compare-prompt-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 54px;
+  max-height: 110px;
+  font-size: 13.5px;
+}
+
+.compare-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+@media (max-width: 720px) {
+  .compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.compare-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-input);
+  min-height: 180px;
+}
+
+.compare-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+
+.compare-pane-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compare-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.compare-pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.compare-body {
+  flex: 1 1 auto;
+  max-height: 44dvh;
+  overflow-y: auto;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.engine-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.engine-badge--hermes {
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--status-ok, #34d399);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.engine-badge--agy {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid var(--border-strong);
+}

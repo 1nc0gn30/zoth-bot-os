@@ -87,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "2.0.0"
+    assert data["version"] == "2.1.0"
     assert "tailscale_url" in data
 
 
@@ -265,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "2.0.0"
+    assert data["version"] == "2.1.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -417,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "2.0.0"
+    assert data["version"] == "2.1.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -555,7 +555,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "2.0.0"
+    assert data["version"] == "2.1.0"
     ids = {m["id"] for m in data["macros"]}
     assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
 
@@ -873,9 +873,9 @@ def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
     st, ver = _http_json(live_server, "/api/app/version")
     assert st == 200
     assert ver["ok"] is True
-    assert ver["server_version"] == "2.0.0"
-    assert ver["apk_version"] == "2.0.0"
-    assert ver["apk_version_code"] == 12
+    assert ver["server_version"] == "2.1.0"
+    assert ver["apk_version"] == "2.1.0"
+    assert ver["apk_version_code"] == 13
     assert ver["apk_url"].endswith(".apk")
 
     ust, ures = _http_json(live_server, "/api/app/update", method="POST", body={"action": "rebuild-apk"})
@@ -983,14 +983,31 @@ def test_system_logs_allowlist_and_filter(live_server: str) -> None:
     assert bad_st == 400 and bad_data["ok"] is False and bad_data["error"] == "unknown_log_unit"
 
 
-def test_android_v200_native_shell_contract_and_web_hooks() -> None:
+def test_system_telemetry_history_ring_buffer(live_server: str) -> None:
+    st, tel = _http_json(live_server, "/api/system/telemetry")
+    assert st == 200 and tel["ok"] is True
+    assert tel["version"] == "2.1.0"
+    assert isinstance(tel.get("history"), list) and len(tel["history"]) >= 1
+    first = tel["history"][0]
+    assert "ts" in first and "ram_pct" in first
+
+    hst, hdata = _http_json(live_server, "/api/system/telemetry/history")
+    assert hst == 200 and hdata["ok"] is True
+    assert hdata["count"] == len(hdata["history"]) and hdata["count"] >= 1
+
+
+def test_android_v210_native_shell_contract_and_web_hooks() -> None:
     root = Path(__file__).resolve().parent.parent
+    gradle = (root / "android/app/build.gradle").read_text(encoding="utf-8")
     manifest = (root / "android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     main_java = (root / "android/app/src/main/java/tech/nullai/zothbotos/MainActivity.java").read_text(encoding="utf-8")
     app_js = (root / "public/app.js").read_text(encoding="utf-8")
     index_html = (root / "public/index.html").read_text(encoding="utf-8")
 
-    # Manifest declares v2.0.0 native components, foreground keep-alive, PROCESS_TEXT & Android 11+ <queries>
+    assert 'versionName "2.1.0"' in gradle
+    assert "versionCode 13" in gradle
+
+    # Manifest declares v2.1.0 native components, foreground keep-alive, PROCESS_TEXT & Android 11+ <queries>
     for token in (
         "POST_NOTIFICATIONS",
         "FOREGROUND_SERVICE_DATA_SYNC",
@@ -1023,12 +1040,14 @@ def test_android_v200_native_shell_contract_and_web_hooks() -> None:
         "onRenderProcessGone",
         "requestTtsAudioFocus",
         "setTextZoom",
+        "cacheOfflineSnapshot",
+        "onKeyLongPress",
         "getNativeCapabilitiesJson",
         "getNativePreferencesJson",
     ):
         assert bridge_fn in main_java, f"Missing ZothNativeBridge method: {bridge_fn}"
 
-    # Web deck registers matching Android native callbacks & v2.0.0 UI surfaces
+    # Web deck registers matching Android native callbacks & v2.1.0 UI surfaces
     for hook in (
         "__zothHandleAndroidBack",
         "__zothVoiceState",
@@ -1046,6 +1065,9 @@ def test_android_v200_native_shell_contract_and_web_hooks() -> None:
         "openVoiceHud",
         "openArtifactPreview",
         "loadHostLogs",
+        "renderTelemetrySparklines",
+        "openCompareModal",
+        "syncOfflineBriefingToNative",
     ):
         assert hook in app_js, f"Missing JS native callback hook: {hook}"
 
@@ -1061,10 +1083,12 @@ def test_android_v200_native_shell_contract_and_web_hooks() -> None:
     assert 'id="voice-live-bar"' in index_html
     assert 'id="voice-hud-backdrop"' in index_html
     assert 'id="artifact-preview-backdrop"' in index_html
+    assert 'id="compare-backdrop"' in index_html
+    assert 'id="telemetry-sparklines-card"' in index_html
     assert 'id="chat-find-bar"' in index_html
     assert 'id="host-logs-card"' in index_html
     assert 'id="chat-camera-btn"' in index_html
     assert 'id="threads-sheet-backdrop"' in index_html
     assert 'id="media-lightbox-backdrop"' in index_html
     assert 'id="active-jobs-bar"' in index_html
-    assert "DECK · v2.0.0" in index_html
+    assert "DECK · v2.1.0" in index_html

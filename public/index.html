@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v2.0.0</div>
+          <div class="brand-sub">DECK · v2.1.0</div>
         </div>
       </div>
 
@@ -182,6 +182,7 @@
                     <button class="badge-close" type="button" id="clear-session-btn" aria-label="Start new session" title="Start new session">×</button>
                   </div>
 
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="chat-compare-toggle-btn" title="Race Hermes vs AGY side-by-side on the same prompt">⚡ Compare</button>
                   <button class="ghost-btn ghost-btn--sm" type="button" id="chat-find-toggle-btn" title="Find messages in this chat (Ctrl+F)">Find</button>
                   <button class="ghost-btn ghost-btn--sm" type="button" id="export-chat-btn" title="Export chat history as Markdown">Export .md</button>
                   <button class="ghost-btn ghost-btn--sm" type="button" id="new-chat-btn" title="Clear saved chat history">Clear Chat</button>
@@ -230,7 +231,7 @@
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
                   <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
                   <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v2.0.0 with Hands-Free Voice Loop HUD, system-wide Android Ask Zoth Bot text selection, live HTML/SVG artifact preview, and daemon log diagnostics.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v2.1.0 with Multi-Engine Split Compare (Hermes vs AGY race), live SVG host telemetry sparklines, Android Offline Briefing reader, and hardware Volume-Up voice trigger.">Draft X Thread</button>
                   <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
@@ -946,6 +947,43 @@
             </div>
           </section>
 
+          <!-- Live Host Telemetry Sparklines (v2.1.0) -->
+          <section class="card telemetry-sparklines-card" id="telemetry-sparklines-card" aria-label="Live Telemetry Sparklines">
+            <div class="panel-head" style="margin-bottom:10px;">
+              <div>
+                <span class="eyebrow">LIVE TELEMETRY HISTORY</span>
+                <h2 class="card-title">Host Thermal &amp; Memory Sparklines</h2>
+              </div>
+              <span class="count-pill" id="sparklines-sample-count">0 samples</span>
+            </div>
+            <div class="sparklines-grid" id="sparklines-grid">
+              <div class="sparkline-panel">
+                <div class="sparkline-head">
+                  <span class="sparkline-label">CPU TEMP</span>
+                  <span class="sparkline-val" id="spark-cpu-val">—</span>
+                </div>
+                <svg class="sparkline-svg" id="spark-cpu-svg" viewBox="0 0 220 48" preserveAspectRatio="none" role="img" aria-label="CPU temperature sparkline"></svg>
+                <div class="sparkline-foot" id="spark-cpu-foot">Waiting for samples…</div>
+              </div>
+              <div class="sparkline-panel">
+                <div class="sparkline-head">
+                  <span class="sparkline-label">RAM USED %</span>
+                  <span class="sparkline-val" id="spark-ram-val">—</span>
+                </div>
+                <svg class="sparkline-svg" id="spark-ram-svg" viewBox="0 0 220 48" preserveAspectRatio="none" role="img" aria-label="RAM utilization sparkline"></svg>
+                <div class="sparkline-foot" id="spark-ram-foot">Waiting for samples…</div>
+              </div>
+              <div class="sparkline-panel">
+                <div class="sparkline-head">
+                  <span class="sparkline-label">GPU TEMP / VRAM</span>
+                  <span class="sparkline-val" id="spark-gpu-val">—</span>
+                </div>
+                <svg class="sparkline-svg" id="spark-gpu-svg" viewBox="0 0 220 48" preserveAspectRatio="none" role="img" aria-label="GPU temperature sparkline"></svg>
+                <div class="sparkline-foot" id="spark-gpu-foot">Waiting for samples…</div>
+              </div>
+            </div>
+          </section>
+
           <div class="system-grid">
             <!-- In-App Self-Update & OTA Android APK Card -->
             <section class="card app-update-card fleet-card--full" id="app-update-card" aria-label="In-App Self-Update and OTA">
@@ -954,7 +992,7 @@
                   <span class="eyebrow">IN-APP SELF-UPDATE &amp; ANDROID OTA</span>
                   <h2 class="card-title">Update Zoth Bot OS Directly From App</h2>
                 </div>
-                <span class="status-pill is-ok" id="app-update-pill">v2.0.0</span>
+                <span class="status-pill is-ok" id="app-update-pill">v2.1.0</span>
               </div>
               <div class="update-meta-row" id="app-update-meta">
                 <span>Checking installed shell vs host release…</span>
@@ -974,19 +1012,21 @@
               <div class="inline-result is-hidden" id="app-update-result" role="status"></div>
             </section>
 
-            <!-- Android Native Shell Capabilities & Controls (v2.0.0) -->
+            <!-- Android Native Shell Capabilities & Controls (v2.1.0) -->
             <section class="card native-shell-card fleet-card--full" id="native-shell-card" aria-label="Android Native Shell Capabilities">
               <div class="panel-head">
                 <div>
-                  <span class="eyebrow">ANDROID NATIVE SHELL · v2.0.0</span>
+                  <span class="eyebrow">ANDROID NATIVE SHELL · v2.1.0</span>
                   <h2 class="card-title">Mobile Hardware Bridge &amp; Controls</h2>
                 </div>
                 <span class="status-pill" id="native-shell-pill">WEB MODE</span>
               </div>
               <div class="update-meta-row" id="native-shell-meta">
-                <span>Install the Android APK for Hands-Free Voice Loop, system-wide "Ask Zoth Bot" text selection, AudioFocus TTS ducking, photo/video share sheet, foreground keep-alive, Home Widget, and Quick Settings tile.</span>
+                <span>Install the Android APK for Offline Briefing Reader, Volume-Up Voice hotkey, Hands-Free Voice Loop, system-wide "Ask Zoth Bot" text selection, AudioFocus TTS ducking, foreground keep-alive, Home Widget, and Quick Tile.</span>
               </div>
               <div class="native-cap-grid" id="native-cap-grid">
+                <span class="native-cap-chip" data-cap="offline_reader">Offline Briefing</span>
+                <span class="native-cap-chip" data-cap="volume_voice_hotkey">Vol-Up Voice</span>
                 <span class="native-cap-chip" data-cap="hands_free_voice">Hands-Free Voice</span>
                 <span class="native-cap-chip" data-cap="process_text">Ask Selection</span>
                 <span class="native-cap-chip" data-cap="audio_focus">Audio Focus</span>
@@ -1032,7 +1072,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v2.0.0.apk" download="zoth-bot-os-v2.0.0.apk">Download Android APK v2.0.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v2.1.0.apk" download="zoth-bot-os-v2.1.0.apk">Download Android APK v2.1.0</a>
                   </div>
                 </div>
               </div>
@@ -1291,6 +1331,7 @@
       <div class="slash-section">
         <div class="eyebrow" style="margin-bottom:6px;">INSTANT MOBILE ACTIONS</div>
         <div class="slash-chip-grid">
+          <button type="button" class="slash-chip" data-slash-action="compare-engines">⚡ Compare Hermes vs AGY</button>
           <button type="button" class="slash-chip" data-slash-action="voice-loop">🎙 Hands-Free Voice Mode</button>
           <button type="button" class="slash-chip" data-slash-action="find-chat">🔍 Find in Chat</button>
           <button type="button" class="slash-chip" data-slash-action="manage-threads">💬 Manage Synced Threads</button>
@@ -1347,6 +1388,57 @@
       <input type="search" id="threads-search-input" class="text-input text-input--sm" placeholder="Filter threads by title, model, or message text…" autocomplete="off">
       <div class="thread-mgr-list" id="threads-mgr-list">
         <div class="empty-inline">Loading synced threads…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Multi-Engine Split Compare Race Modal (v2.1.0) -->
+  <div class="media-lightbox-backdrop is-hidden" id="compare-backdrop" role="dialog" aria-modal="true" aria-label="Compare Hermes vs AGY">
+    <div class="media-lightbox-card compare-card">
+      <div class="media-lightbox-head artifact-preview-head">
+        <div class="artifact-preview-title-row">
+          <div>
+            <span class="eyebrow">MULTI-ENGINE SPLIT COMPARE</span>
+            <span class="media-lightbox-title" style="display:block;">Race Hermes vs AGY Live</span>
+          </div>
+          <button class="ghost-btn ghost-btn--sm" type="button" id="compare-close-btn">Close</button>
+        </div>
+      </div>
+      <form class="compare-prompt-form" id="compare-prompt-form">
+        <label class="sr-only" for="compare-prompt-input">Prompt to send to both Hermes and AGY</label>
+        <textarea id="compare-prompt-input" class="text-input compare-prompt-input" rows="2" placeholder="Ask one question — stream Hermes and AGY side-by-side simultaneously…"></textarea>
+        <div class="compare-prompt-actions">
+          <button class="btn-primary ghost-btn--sm" type="submit" id="compare-run-btn">⚡ Race Both Engines</button>
+          <button class="btn-danger ghost-btn--sm is-hidden" type="button" id="compare-stop-btn">■ Stop Both</button>
+        </div>
+      </form>
+      <div class="compare-grid">
+        <article class="compare-pane" data-compare-engine="hermes">
+          <div class="compare-pane-head">
+            <div class="compare-pane-title">
+              <span class="engine-badge engine-badge--hermes">HERMES</span>
+              <span class="compare-meta" id="compare-meta-hermes">Ready</span>
+            </div>
+            <div class="compare-pane-actions">
+              <button class="ghost-btn ghost-btn--sm" type="button" data-compare-copy="hermes">Copy</button>
+              <button class="btn-primary ghost-btn--sm" type="button" data-compare-adopt="hermes">Adopt</button>
+            </div>
+          </div>
+          <div class="compare-body md-body" id="compare-body-hermes"><div class="empty-inline">Hermes reply streams here…</div></div>
+        </article>
+        <article class="compare-pane" data-compare-engine="agy">
+          <div class="compare-pane-head">
+            <div class="compare-pane-title">
+              <span class="engine-badge engine-badge--agy">AGY</span>
+              <span class="compare-meta" id="compare-meta-agy">Ready</span>
+            </div>
+            <div class="compare-pane-actions">
+              <button class="ghost-btn ghost-btn--sm" type="button" data-compare-copy="agy">Copy</button>
+              <button class="btn-primary ghost-btn--sm" type="button" data-compare-adopt="agy">Adopt</button>
+            </div>
+          </div>
+          <div class="compare-body md-body" id="compare-body-agy"><div class="empty-inline">AGY reply streams here…</div></div>
+        </article>
       </div>
     </div>
   </div>

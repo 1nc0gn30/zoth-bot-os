@@ -34,10 +34,13 @@ public final class AppPreferences {
     public static final String KEY_PULL_TO_REFRESH = "pull_to_refresh_enabled";
     public static final String KEY_APP_LOCK = "app_lock_enabled";
     public static final String KEY_HIDE_FLOATING_CHROME = "hide_floating_chrome";
+    public static final String KEY_VOLUME_KEY_VOICE = "volume_key_voice";
     public static final String KEY_TEXT_ZOOM = "text_zoom_pct";
     public static final String KEY_LAST_ERROR = "last_error_summary";
     public static final String KEY_LAST_CONNECTED_MS = "last_connected_ms";
     public static final String KEY_OFFLINE_DRAFTS = "offline_draft_queue_json";
+    public static final String KEY_OFFLINE_SNAPSHOT_META = "offline_snapshot_meta";
+    public static final String KEY_OFFLINE_SNAPSHOT_BODY = "offline_snapshot_body";
     public static final String KEY_WIDGET_STATUS = "widget_status_line";
 
     public static final String DEFAULT_SERVER_URL = "https://zothos.tailb0828c.ts.net:8190";
@@ -145,6 +148,35 @@ public final class AppPreferences {
         prefs.edit().putBoolean(KEY_HIDE_FLOATING_CHROME, enabled).apply();
     }
 
+    public boolean isVolumeKeyVoiceEnabled() {
+        return prefs.getBoolean(KEY_VOLUME_KEY_VOICE, false);
+    }
+
+    public void setVolumeKeyVoiceEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_VOLUME_KEY_VOICE, enabled).apply();
+    }
+
+    @NonNull
+    public String getOfflineSnapshotMeta() {
+        String s = prefs.getString(KEY_OFFLINE_SNAPSHOT_META, "");
+        return s != null ? s : "";
+    }
+
+    @NonNull
+    public String getOfflineSnapshotBody() {
+        String s = prefs.getString(KEY_OFFLINE_SNAPSHOT_BODY, "");
+        return s != null ? s : "";
+    }
+
+    public void saveOfflineSnapshot(@Nullable String meta, @Nullable String body) {
+        String cleanMeta = formatOfflineSnapshotMeta(meta);
+        String cleanBody = formatOfflineSnapshotBody(body);
+        prefs.edit()
+                .putString(KEY_OFFLINE_SNAPSHOT_META, cleanMeta)
+                .putString(KEY_OFFLINE_SNAPSHOT_BODY, cleanBody)
+                .apply();
+    }
+
     public int getTextZoom() {
         return normalizeTextZoom(prefs.getInt(KEY_TEXT_ZOOM, 100));
     }
@@ -176,7 +208,7 @@ public final class AppPreferences {
 
     @NonNull
     public String getWidgetStatusLine() {
-        return formatWidgetStatus(prefs.getString(KEY_WIDGET_STATUS, "v2.0.0 · READY"));
+        return formatWidgetStatus(prefs.getString(KEY_WIDGET_STATUS, "v2.1.0 · READY"));
     }
 
     public void setWidgetStatusLine(@Nullable String status) {
@@ -299,6 +331,9 @@ public final class AppPreferences {
             case KEY_HIDE_FLOATING_CHROME:
                 setHideFloatingChromeEnabled(boolVal);
                 return true;
+            case KEY_VOLUME_KEY_VOICE:
+                setVolumeKeyVoiceEnabled(boolVal);
+                return true;
             case KEY_TEXT_ZOOM:
                 try {
                     if (value != null) {
@@ -336,7 +371,9 @@ public final class AppPreferences {
             obj.put(KEY_PULL_TO_REFRESH, isPullToRefreshEnabled());
             obj.put(KEY_APP_LOCK, isAppLockEnabled());
             obj.put(KEY_HIDE_FLOATING_CHROME, isHideFloatingChromeEnabled());
+            obj.put(KEY_VOLUME_KEY_VOICE, isVolumeKeyVoiceEnabled());
             obj.put(KEY_TEXT_ZOOM, getTextZoom());
+            obj.put("has_offline_snapshot", !getOfflineSnapshotBody().isEmpty());
             obj.put(KEY_LAST_CONNECTED_MS, getLastConnectedMs());
             obj.put(KEY_LAST_ERROR, getLastError());
         } catch (JSONException ignored) {
@@ -461,13 +498,33 @@ public final class AppPreferences {
 
     @NonNull
     public static String formatWidgetStatus(@Nullable String raw) {
-        if (raw == null) return "v2.0.0 · READY";
+        if (raw == null) return "v2.1.0 · READY";
         String clean = raw.trim().replaceAll("\\s+", " ");
-        if (clean.isEmpty()) return "v2.0.0 · READY";
+        if (clean.isEmpty()) return "v2.1.0 · READY";
         if (clean.length() > 26) {
             clean = clean.substring(0, 25) + "…";
         }
         return clean.toUpperCase(Locale.US);
+    }
+
+    @NonNull
+    public static String formatOfflineSnapshotMeta(@Nullable String raw) {
+        if (raw == null) return "";
+        String clean = raw.trim().replaceAll("\\s+", " ");
+        if (clean.length() > 140) {
+            clean = clean.substring(0, 139) + "…";
+        }
+        return clean;
+    }
+
+    @NonNull
+    public static String formatOfflineSnapshotBody(@Nullable String raw) {
+        if (raw == null) return "";
+        String clean = raw.replace("\r\n", "\n").trim();
+        if (clean.length() > 2200) {
+            clean = clean.substring(0, 2197) + "…";
+        }
+        return clean;
     }
 
     public static int normalizeTextZoom(int pct) {

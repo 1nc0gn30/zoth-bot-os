@@ -662,6 +662,7 @@
         sessionId: state.sessionId,
         messages: persisted
       }));
+      syncOfflineBriefingToNative();
     } catch {
       // Ignore storage quota errors
     }
@@ -2858,6 +2859,16 @@
         gpuEl.textContent = '—';
         gpuSub.textContent = 'GPU telemetry standby';
       }
+
+      const telParts = [];
+      if (rawCpu != null && rawCpu !== '') telParts.push(`CPU ${Number(rawCpu).toFixed(0)}°C`);
+      if (ramPct != null) telParts.push(`RAM ${Math.round(Number(ramPct))}%`);
+      if (gpuTemp != null) telParts.push(`GPU ${Math.round(Number(gpuTemp))}°C`);
+      state.lastTelemetryLabel = telParts.join(' · ');
+      if (Array.isArray(data.history)) {
+        renderTelemetrySparklines(data.history);
+      }
+      syncOfflineBriefingToNative();
     } catch {
       cpuEl.textContent = '—';
       cpuSub.textContent = 'Telemetry standby';
@@ -3563,6 +3574,31 @@
       e.currentTarget.textContent = `Auto-Loop: ${state.voiceAutoLoop ? 'ON' : 'OFF'}`;
       e.currentTarget.setAttribute('aria-pressed', state.voiceAutoLoop ? 'true' : 'false');
       haptic('tap');
+    });
+    // Multi-Engine Split Compare Modal (v2.1.0)
+    $('#chat-compare-toggle-btn')?.addEventListener('click', () => openCompareModal());
+    $('#compare-close-btn')?.addEventListener('click', closeCompareModal);
+    $('#compare-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeCompareModal();
+    });
+    $('#compare-prompt-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      runCompareRace();
+    });
+    $('#compare-stop-btn')?.addEventListener('click', stopCompareRace);
+    $$('[data-compare-copy]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const eng = btn.dataset.compareCopy;
+        const txt = compareState.panes[eng]?.text || '';
+        if (!txt.trim()) {
+          toast(`No ${eng.toUpperCase()} reply to copy yet`);
+          return;
+        }
+        copyTextToClipboard(txt, `${eng.toUpperCase()} reply copied`);
+      });
+    });
+    $$('[data-compare-adopt]').forEach((btn) => {
+      btn.addEventListener('click', () => adoptCompareResult(btn.dataset.compareAdopt));
     });
     // In-Chat Find Bar
     $('#chat-find-toggle-btn')?.addEventListener('click', openChatFind);
@@ -5122,7 +5158,9 @@
     const act = actBtn.dataset.slashAction;
     closeSlashSheet();
     haptic('confirm');
-    if (act === 'sync-vault') {
+    if (act === 'compare-engines') {
+      openCompareModal();
+    } else if (act === 'sync-vault') {
       syncChronicleVault();
     } else if (act === 'fleet-brief') {
       switchTab('chat');
@@ -5399,6 +5437,11 @@
   }
 
   function handleAndroidBack() {
+    const compare = $('#compare-backdrop');
+    if (compare && !compare.classList.contains('is-hidden')) {
+      closeCompareModal();
+      return true;
+    }
     const artifact = $('#artifact-preview-backdrop');
     if (artifact && !artifact.classList.contains('is-hidden')) {
       closeArtifactPreview();
@@ -5638,6 +5681,11 @@
       } else if (act === 'toggle-voice') {
         switchTab('chat');
         toggleVoiceInput(false);
+      } else if (act === 'voice-loop') {
+        switchTab('chat');
+        openVoiceHud(true);
+      } else if (act === 'compare') {
+        openCompareModal();
       } else if (act === 'cycle-engine') {
         cycleActiveEngine();
       }
@@ -5896,7 +5944,7 @@
   async function draftXPostWithAgy() {
     const inp = $('#x-direct-text');
     const btn = $('#x-direct-ai-draft-btn');
-    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v2.0.0 with Hands-Free Voice Loop HUD, Android Ask Zoth Bot text selection, HTML/SVG artifact preview, and live systemd log diagnostics';
+    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v2.1.0 with Multi-Engine Split Compare (Hermes vs AGY race), live SVG host telemetry sparklines, Android Offline Briefing reader, and hardware Volume-Up voice trigger';
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Drafting…';
@@ -6041,6 +6089,331 @@
       if (iframe.getAttribute('src') !== url) iframe.src = url;
     }
     if (openTab) openTab.href = url;
+  }
+
+  // --------------------------------------------------------------------------
+  // v2.1.0 — Offline Briefing Sync, SVG Telemetry Sparklines & Split Compare
+  // --------------------------------------------------------------------------
+  function syncOfflineBriefingToNative() {
+    if (!window.ZothNative || typeof window.ZothNative.cacheOfflineSnapshot !== 'function') return;
+    try {
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const metaParts = [
+        `${(state.engine || 'agy').toUpperCase()} · Synced ${stamp}`,
+        state.lastTelemetryLabel || ''
+      ].filter(Boolean);
+      const recent = (state.messages || []).slice(-4).map((m) => {
+        const who = m.role === 'user' ? 'YOU' : (m.engine || state.engine || 'BOT').toUpperCase();
+        const snippet = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 420);
+        return `${who}: ${snippet}`;
+      }).filter(Boolean);
+      const body = recent.length
+        ? recent.join('\n\n')
+        : 'No chat turns yet — host telemetry and daemon status synced for offline review.';
+      window.ZothNative.cacheOfflineSnapshot(metaParts.join(' · '), body);
+    } catch {}
+  }
+
+  function renderSparklineSvg(svgEl, values, colorHex, gradId, unitSuffix, minSpan = 5) {
+    if (!svgEl) return { latest: null, peak: null, min: null };
+    const clean = values.map((v) => Number(v)).filter((v) => Number.isFinite(v));
+    if (!clean.length) {
+      svgEl.innerHTML = `<line x1="4" y1="24" x2="216" y2="24" stroke="${colorHex}" stroke-opacity="0.28" stroke-dasharray="4 4" stroke-width="1.5"/>`;
+      return { latest: null, peak: null, min: null };
+    }
+    const pts = clean.length === 1 ? [clean[0], clean[0]] : clean;
+    const minVal = Math.min(...pts);
+    const maxVal = Math.max(...pts);
+    const span = Math.max(minSpan, maxVal - minVal);
+    const lo = Math.max(0, minVal - span * 0.15);
+    const hi = lo + span * 1.3;
+    const w = 220;
+    const h = 48;
+    const padX = 4;
+    const padY = 6;
+    const coords = pts.map((v, i) => {
+      const x = padX + (i / (pts.length - 1)) * (w - padX * 2);
+      const y = h - padY - ((v - lo) / (hi - lo)) * (h - padY * 2);
+      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+    });
+    const linePath = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x},${y}`).join(' ');
+    const areaPath = `${linePath} L${coords[coords.length - 1][0]},${h - 2} L${coords[0][0]},${h - 2} Z`;
+    const [lastX, lastY] = coords[coords.length - 1];
+    svgEl.innerHTML = `
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${colorHex}" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="${colorHex}" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+      <path d="${areaPath}" fill="url(#${gradId})"/>
+      <path d="${linePath}" fill="none" stroke="${colorHex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${lastX}" cy="${lastY}" r="3.2" fill="${colorHex}"/>
+    `;
+    return { latest: clean[clean.length - 1], peak: maxVal, min: minVal, unit: unitSuffix };
+  }
+
+  function renderTelemetrySparklines(history) {
+    const list = Array.isArray(history) ? history : [];
+    const countEl = $('#sparklines-sample-count');
+    if (countEl) countEl.textContent = `${list.length} sample${list.length === 1 ? '' : 's'}`;
+
+    const cpuStats = renderSparklineSvg(
+      $('#spark-cpu-svg'),
+      list.map((p) => p.cpu_temp_c),
+      '#D4AF37',
+      'grad-spark-cpu',
+      '°C',
+      8
+    );
+    if ($('#spark-cpu-val')) $('#spark-cpu-val').textContent = cpuStats.latest != null ? `${cpuStats.latest.toFixed(1)}°C` : '—';
+    if ($('#spark-cpu-foot')) {
+      $('#spark-cpu-foot').textContent = cpuStats.peak != null
+        ? `Min ${cpuStats.min.toFixed(0)}°C · Peak ${cpuStats.peak.toFixed(0)}°C`
+        : 'CPU thermal standby';
+    }
+
+    const ramStats = renderSparklineSvg(
+      $('#spark-ram-svg'),
+      list.map((p) => p.ram_pct),
+      '#34D399',
+      'grad-spark-ram',
+      '%',
+      10
+    );
+    if ($('#spark-ram-val')) $('#spark-ram-val').textContent = ramStats.latest != null ? `${Math.round(ramStats.latest)}%` : '—';
+    if ($('#spark-ram-foot')) {
+      $('#spark-ram-foot').textContent = ramStats.peak != null
+        ? `Min ${Math.round(ramStats.min)}% · Peak ${Math.round(ramStats.peak)}%`
+        : 'RAM telemetry standby';
+    }
+
+    const gpuSeries = list.some((p) => p.gpu_temp_c != null)
+      ? list.map((p) => p.gpu_temp_c)
+      : list.map((p) => p.gpu_vram_pct);
+    const gpuUnit = list.some((p) => p.gpu_temp_c != null) ? '°C' : '%';
+    const gpuStats = renderSparklineSvg(
+      $('#spark-gpu-svg'),
+      gpuSeries,
+      '#60A5FA',
+      'grad-spark-gpu',
+      gpuUnit,
+      8
+    );
+    if ($('#spark-gpu-val')) $('#spark-gpu-val').textContent = gpuStats.latest != null ? `${Math.round(gpuStats.latest)}${gpuUnit}` : '—';
+    if ($('#spark-gpu-foot')) {
+      $('#spark-gpu-foot').textContent = gpuStats.peak != null
+        ? `Min ${Math.round(gpuStats.min)}${gpuUnit} · Peak ${Math.round(gpuStats.peak)}${gpuUnit}`
+        : 'GPU telemetry standby';
+    }
+  }
+
+  const compareState = {
+    prompt: '',
+    running: false,
+    panes: {
+      hermes: { jobId: null, es: null, text: '', startedAt: 0, done: true },
+      agy: { jobId: null, es: null, text: '', startedAt: 0, done: true }
+    }
+  };
+
+  function openCompareModal(seedPrompt = '') {
+    const bd = $('#compare-backdrop');
+    if (!bd) return;
+    bd.classList.remove('is-hidden');
+    const inp = $('#compare-prompt-input');
+    if (inp) {
+      const candidate = String(seedPrompt || '').trim() || ($('#chat-input')?.value || '').trim();
+      if (candidate && !inp.value.trim()) inp.value = candidate;
+      setTimeout(() => inp.focus(), 60);
+    }
+    haptic('tap');
+  }
+
+  function closeCompareModal() {
+    $('#compare-backdrop')?.classList.add('is-hidden');
+    haptic('tick');
+  }
+
+  function updateCompareRunButtons() {
+    const anyActive = !compareState.panes.hermes.done || !compareState.panes.agy.done;
+    compareState.running = anyActive;
+    const runBtn = $('#compare-run-btn');
+    const stopBtn = $('#compare-stop-btn');
+    if (runBtn) {
+      runBtn.disabled = anyActive;
+      runBtn.textContent = anyActive ? 'Streaming both…' : '⚡ Race Both Engines';
+    }
+    if (stopBtn) stopBtn.classList.toggle('is-hidden', !anyActive);
+  }
+
+  async function stopCompareRace() {
+    for (const eng of ['hermes', 'agy']) {
+      const p = compareState.panes[eng];
+      if (p.es) {
+        try { p.es.close(); } catch {}
+        p.es = null;
+      }
+      if (p.jobId && !p.done) {
+        apiJson(`/api/chat/stop/${encodeURIComponent(p.jobId)}`, { method: 'POST', body: {} }).catch(() => {});
+      }
+      p.done = true;
+      const metaEl = $(`#compare-meta-${eng}`);
+      if (metaEl && !metaEl.textContent.includes('Done')) metaEl.textContent = 'Stopped';
+    }
+    updateCompareRunButtons();
+    toast('Stopped split comparison streams');
+  }
+
+  async function launchCompareStream(eng, prompt) {
+    const pane = compareState.panes[eng];
+    const bodyEl = $(`#compare-body-${eng}`);
+    const metaEl = $(`#compare-meta-${eng}`);
+    if (pane.es) {
+      try { pane.es.close(); } catch {}
+      pane.es = null;
+    }
+    pane.jobId = null;
+    pane.text = '';
+    pane.done = false;
+    pane.startedAt = performance.now();
+    if (metaEl) metaEl.textContent = 'Starting…';
+    if (bodyEl) bodyEl.innerHTML = '<div class="empty-inline">Connecting stream…</div>';
+    updateCompareRunButtons();
+
+    try {
+      const res = await apiJson('/api/chat/run', {
+        method: 'POST',
+        body: {
+          engine: eng,
+          prompt,
+          message: prompt,
+          auto_bot: false
+        }
+      });
+      const jobId = res.job_id || res.jobId || res.id;
+      pane.jobId = jobId;
+      if (!jobId) {
+        pane.text = String(res.text || res.reply || res.output || '');
+        if (bodyEl) bodyEl.innerHTML = renderMarkdown(pane.text || '_Empty response_');
+        pane.done = true;
+        if (metaEl) metaEl.textContent = `Done · ${((performance.now() - pane.startedAt) / 1000).toFixed(1)}s`;
+        updateCompareRunButtons();
+        return;
+      }
+
+      const streamUrl = appendAuthToUrl(`/api/chat/stream/${encodeURIComponent(jobId)}`);
+      const es = new EventSource(streamUrl);
+      pane.es = es;
+      if (metaEl) metaEl.textContent = 'Streaming…';
+
+      const finishPane = (label) => {
+        if (pane.es) {
+          try { pane.es.close(); } catch {}
+          pane.es = null;
+        }
+        pane.done = true;
+        const sec = ((performance.now() - pane.startedAt) / 1000).toFixed(1);
+        if (metaEl) metaEl.textContent = `${label} · ${sec}s`;
+        if (bodyEl) bodyEl.innerHTML = renderMarkdown(pane.text || '_No output_');
+        updateCompareRunButtons();
+      };
+
+      es.addEventListener('token', (ev) => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          const chunk = d.delta ?? d.text ?? d.chunk ?? '';
+          if (chunk) {
+            pane.text += chunk;
+            if (bodyEl) {
+              bodyEl.innerHTML = renderMarkdown(pane.text);
+              bodyEl.scrollTop = bodyEl.scrollHeight;
+            }
+          }
+        } catch {}
+      });
+      es.addEventListener('delta', (ev) => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          const chunk = d.delta ?? d.text ?? d.chunk ?? '';
+          if (chunk) {
+            pane.text += chunk;
+            if (bodyEl) {
+              bodyEl.innerHTML = renderMarkdown(pane.text);
+              bodyEl.scrollTop = bodyEl.scrollHeight;
+            }
+          }
+        } catch {}
+      });
+      es.addEventListener('done', (ev) => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          if (!pane.text && (d.text || d.reply || d.output)) pane.text = String(d.text || d.reply || d.output);
+        } catch {}
+        finishPane('Done');
+      });
+      es.addEventListener('error', (ev) => {
+        if (ev?.data) {
+          try {
+            const d = JSON.parse(ev.data);
+            if (d.message || d.error) pane.text += `\n\n> Error: ${d.message || d.error}`;
+          } catch {}
+        }
+        finishPane(pane.text ? 'Done' : 'Error');
+      });
+    } catch (err) {
+      pane.text = `Error: ${err.message}`;
+      pane.done = true;
+      if (bodyEl) bodyEl.innerHTML = renderMarkdown(pane.text);
+      if (metaEl) metaEl.textContent = 'Error';
+      updateCompareRunButtons();
+    }
+  }
+
+  async function runCompareRace() {
+    const inp = $('#compare-prompt-input');
+    const prompt = (inp?.value || '').trim();
+    if (!prompt) {
+      toast('Enter a prompt to race Hermes vs AGY');
+      return;
+    }
+    compareState.prompt = prompt;
+    haptic('confirm');
+    await Promise.all([
+      launchCompareStream('hermes', prompt),
+      launchCompareStream('agy', prompt)
+    ]);
+  }
+
+  function adoptCompareResult(eng) {
+    const pane = compareState.panes[eng];
+    if (!pane || !pane.text.trim()) {
+      toast(`Wait for ${eng.toUpperCase()} to return a reply first`);
+      return;
+    }
+    const prompt = compareState.prompt || ($('#compare-prompt-input')?.value || '').trim() || 'Compared prompt';
+    state.messages.push({
+      id: `u-cmp-${Date.now()}`,
+      role: 'user',
+      engine: eng,
+      text: prompt,
+      streaming: false
+    });
+    state.messages.push({
+      id: `a-cmp-${Date.now() + 1}`,
+      role: 'assistant',
+      engine: eng,
+      model: `${eng} (split compare winner)`,
+      text: pane.text,
+      streaming: false
+    });
+    setEngine(eng);
+    saveChatHistory();
+    renderChatFeed();
+    closeCompareModal();
+    switchTab('chat');
+    haptic('confirm');
+    toast(`Adopted ${eng.toUpperCase()} reply into Chat`);
   }
 
   function init() {

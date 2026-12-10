@@ -25,6 +25,7 @@
     <string name="pref_pull_refresh">Pull-to-Refresh on Overview Tabs</string>
     <string name="pref_app_lock">Require Device PIN / Biometric Lock</string>
     <string name="pref_hide_chrome">Hide Floating Top-Right Buttons</string>
+    <string name="pref_volume_voice">Long-Press Volume Up for Hands-Free Voice</string>
     <string name="pref_tts_speed">Read-Aloud Speech Rate</string>
     <string name="pref_text_zoom">Interface Text Scale</string>
     <string name="action_process_text_label">Ask Zoth Bot</string>
@@ -36,6 +37,8 @@
     <string name="offline_draft_header">OFFLINE PROMPT QUEUE</string>
     <string name="offline_draft_hint">Capture a prompt offline — loads automatically when reconnected…</string>
     <string name="action_queue_draft">Queue Draft for Reconnect</string>
+    <string name="offline_snapshot_header">LAST SYNCED OFFLINE BRIEFING</string>
+    <string name="action_copy_snapshot">Copy Briefing</string>
     <string name="action_save">Save &amp; Apply</string>
     <string name="action_reset">Reset Default</string>
     <string name="action_cancel">Cancel</string>

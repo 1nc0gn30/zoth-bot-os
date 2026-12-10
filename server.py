@@ -31,17 +31,19 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "2.0.0"
-APK_VERSION_CODE = 12
+VERSION = "2.1.0"
+APK_VERSION_CODE = 13
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -443,11 +445,11 @@ def _build_app_version_info() -> dict[str, Any]:
         "git_commit": git_commit,
         "git_subject": git_subject,
         "changelog": [
-            "Hands-Free Voice Conversation Loop HUD (Speak -> Auto-Send -> Native TTS with AudioFocus ducking -> Auto-Listen)",
-            "System-wide Android 'Ask Zoth Bot' text selection menu (ACTION_PROCESS_TEXT) from Chrome, Signal, Gmail, PDFs, or any app",
-            "Sandboxed HTML/SVG Interactive Code Artifact Preview + 1-tap Save Code File inside Chat bubbles",
-            "In-Chat Message Search (Ctrl+F), Live Host Daemon Log Viewer (/api/system/logs) with 1-tap Diagnose-with-Agent & Android Native Text Zoom (85%-130%)",
-            "Foreground Keep-Alive Service, Lock-Screen Copy/Stop Shade Actions, Stream Recovery, Thread Manager, Home Widget, Quick Tile & Material You Icon",
+            "Multi-Engine Split Compare Mode (race Hermes vs AGY side-by-side live in parallel & adopt the winning reply into Chat)",
+            "Live Host Telemetry Sparklines (/api/system/telemetry/history ring buffer + pure inline SVG CPU/RAM/GPU charts)",
+            "Android Native Offline Briefing Reader (last synced thread & host status readable + 1-tap copy inside offline overlay)",
+            "Hardware Volume-Up Long-Press Quick Voice Trigger (opt-in native hands-free voice launch from anywhere in the deck)",
+            "Hands-Free Voice Loop HUD, Ask Zoth Bot PROCESS_TEXT, AudioFocus ducking, Sandboxed HTML/SVG Preview, Live Daemon Logs & Material You Icon",
         ],
         "timestamp": time.time(),
     }
@@ -696,16 +698,64 @@ def _read_service_logs(unit_key: str, lines: int = 80, query: str = "") -> tuple
         }
 
 
+TELEMETRY_HISTORY_LOCK = threading.Lock()
+TELEMETRY_HISTORY: deque[dict[str, Any]] = deque(maxlen=36)
+
+
+def _record_telemetry_sample(
+    ram: dict[str, Any],
+    cpu: dict[str, Any],
+    gpu: dict[str, Any],
+    now: float,
+) -> list[dict[str, Any]]:
+    vram_used = gpu.get("vram_used_mb")
+    vram_total = gpu.get("vram_total_mb")
+    gpu_vram_pct = None
+    if isinstance(vram_used, (int, float)) and isinstance(vram_total, (int, float)) and vram_total > 0:
+        gpu_vram_pct = round((vram_used / vram_total) * 100.0, 1)
+
+    sample = {
+        "ts": round(now, 1),
+        "cpu_temp_c": cpu.get("temp_c"),
+        "ram_pct": ram.get("used_pct"),
+        "gpu_temp_c": gpu.get("temp_c"),
+        "gpu_vram_pct": gpu_vram_pct,
+    }
+    with TELEMETRY_HISTORY_LOCK:
+        if not TELEMETRY_HISTORY or (now - float(TELEMETRY_HISTORY[-1].get("ts", 0))) >= 3.0:
+            TELEMETRY_HISTORY.append(sample)
+        return list(TELEMETRY_HISTORY)
+
+
+def _get_telemetry_history() -> list[dict[str, Any]]:
+    with TELEMETRY_HISTORY_LOCK:
+        if not TELEMETRY_HISTORY:
+            pass
+        else:
+            return list(TELEMETRY_HISTORY)
+    # Seed initial point if history is empty
+    _build_system_telemetry()
+    with TELEMETRY_HISTORY_LOCK:
+        return list(TELEMETRY_HISTORY)
+
+
 def _build_system_telemetry() -> dict[str, Any]:
+    now = time.time()
+    ram = _read_ram_telemetry()
+    disk = _read_disk_telemetry()
+    cpu = _read_cpu_temp_telemetry()
+    gpu = _read_gpu_telemetry()
+    history = _record_telemetry_sample(ram, cpu, gpu, now)
     return {
         "ok": True,
         "service": "zoth-bot-os",
         "version": VERSION,
-        "ram": _read_ram_telemetry(),
-        "disk": _read_disk_telemetry(),
-        "cpu": _read_cpu_temp_telemetry(),
-        "gpu": _read_gpu_telemetry(),
-        "timestamp": time.time(),
+        "ram": ram,
+        "disk": disk,
+        "cpu": cpu,
+        "gpu": gpu,
+        "history": history,
+        "timestamp": now,
     }
 
 
@@ -1951,6 +2001,11 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
         if path == "/api/system/telemetry":
             self._send_json(_build_system_telemetry())
+            return
+
+        if path == "/api/system/telemetry/history":
+            hist = _get_telemetry_history()
+            self._send_json({"ok": True, "service": "zoth-bot-os", "version": VERSION, "count": len(hist), "history": hist})
             return
 
         if path == "/api/system/logs":

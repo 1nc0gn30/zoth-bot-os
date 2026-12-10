@@ -7,15 +7,17 @@ Mobile-first PWA and desktop Command Deck for **Hermes**, **Antigravity (AGY)**,
 - **Systemd User Unit:** `~/.config/systemd/user/zoth-bot-os.service`
 - **CLI Wrapper:** `~/.local/bin/zoth-bot-os`
 
-## What It Does (v2.0.0)
+## What It Does (v2.1.0)
 
-1. **01 · Chat (`Hermes` / `AGY` / `Cove`)**: Unified multi-engine command deck with dynamic model discovery (`/api/models`), AGY reasoning effort controls, real-time SSE streaming with **automatic background stream reconnect & job snapshot recovery** (`/api/chat/jobs/<id>`), Live Active Host Runs bar, **Hands-Free Voice Conversation Loop HUD**, **Sandboxed HTML/SVG Code Artifact Preview + Save File**, **In-Chat Search (`Ctrl+F`)**, GFM Markdown (tables, blockquotes, task lists, code blocks), inline image lightbox, **Retry / Edit** message controls, **Synced Thread Manager** (search, pin, rename, fork), Saved Prompt Snippets, and Slash Command Palette (`/` or `Ctrl+K`).
+1. **01 · Chat (`Hermes` / `AGY` / `Cove`)**: Unified multi-engine command deck with dynamic model discovery (`/api/models`), AGY reasoning effort controls, **Multi-Engine Split Compare Mode** (race Hermes vs AGY side-by-side live and adopt the winning reply into Chat), real-time SSE streaming with **automatic background stream reconnect & job snapshot recovery** (`/api/chat/jobs/<id>`), Live Active Host Runs bar, **Hands-Free Voice Conversation Loop HUD**, **Sandboxed HTML/SVG Code Artifact Preview + Save File**, **In-Chat Search (`Ctrl+F`)**, GFM Markdown (tables, blockquotes, task lists, code blocks), inline image lightbox, **Retry / Edit** message controls, **Synced Thread Manager** (search, pin, rename, fork), Saved Prompt Snippets, and Slash Command Palette (`/` or `Ctrl+K`).
 2. **02 · Project Bots & Tagged Memories (`bot_registry.py`)**: Automatically scores conversations for project-worthiness (workspace repos, domains, client/brand focus) to auto-spawn dedicated Project Bots, injects `bot:<slug>` pinned/matched memories + Chronicle Vault continuity into prompts, and auto-tags completed turns back to that bot. Includes a 1-tap `Scan ~/NullAITech` workspace promoter and 1-tap `Chat →` cards.
 3. **03 · Zoth Bolt (`bolt_bridge.py` -> real `bolt.diy` :5173)**: Direct bridge to the real `bolt.diy` workbench plus a **One-Shot Local Business Netlify Site Factory** (company name, tagline, primary/accent colors, industry, NAP, services -> 9-file production site with Schema.org `@graph`, live `/bolt-preview/<slug>/`, 1-click Netlify deploy, and auto-created Project Bot).
 4. **04 · Convos (Chronicle Vault)**: Live proxy to Chronicle Vault (`:8161`) for searching Hermes + AGY transcripts, resolving open continuity items or sending them straight to Chat via `Ask Agent`, and resuming threads.
 5. **05 · Social (Teach-by-Recording Studio)**: Persistent Chrome profiles for Instagram, YouTube, and X, Direct X API dry-run/live publisher, step editor, and scheduled post queue.
 6. **06 · Cove (Netlify Cove Agent)**: Live Netlify site inventory, local Cove Knowledge Base full-text search, live site ping, and one-click `Ask Cove` context injection into Chat.
-7. **07 · System, Host Log Viewer & Android Native App (`v2.0.0`, `versionCode 12`)**: 10-service daemon fleet probes, host CPU/RAM/NVMe/GPU telemetry, **Live Allowlisted Systemd Log Viewer** (`/api/system/logs` with 1-tap `Diagnose in Chat`), 6 Quick Macros, `zoth-comfy` foundry, Signal quick notify, Tailscale QR, SHA-256 verified 1-tap OTA self-updater, and the **Zoth Bot OS Android APK (`dist/zoth-bot-os-v2.0.0.apk`)** featuring:
+7. **07 · System, Telemetry Sparklines, Host Log Viewer & Android Native App (`v2.1.0`, `versionCode 13`)**: 10-service daemon fleet probes, host CPU/RAM/NVMe/GPU telemetry with **Live SVG Telemetry Sparklines** (`/api/system/telemetry/history`), **Live Allowlisted Systemd Log Viewer** (`/api/system/logs` with 1-tap `Diagnose in Chat`), 6 Quick Macros, `zoth-comfy` foundry, Signal quick notify, Tailscale QR, SHA-256 verified 1-tap OTA self-updater, and the **Zoth Bot OS Android APK (`dist/zoth-bot-os-v2.1.0.apk`)** featuring:
+   - **Native Offline Briefing Reader & 1-Tap Copy** (`cacheOfflineSnapshot`): automatically syncs your latest thread turns + host CPU/RAM status into native Android storage so you can read and copy your last briefing even when Tailscale or Wi-Fi drops.
+   - **Hardware Volume-Up Long-Press Voice Hotkey** (`volume_key_voice`): opt-in one-handed hardware trigger that launches Hands-Free Voice Loop on long-press while preserving normal volume control on short presses.
    - **System-Wide "Ask Zoth Bot" Selection Menu (`ACTION_PROCESS_TEXT`)**: highlight text in Chrome, Signal, Gmail, PDFs, or any Android app and send it straight to Chat.
    - **Hands-Free Voice Loop + AudioFocus Ducking**: live speech recognition with hardware RMS equalizer bars, automatic submit, native TTS readout that smoothly ducks music/podcasts via `AudioFocusRequest`, and automatic re-listen loop.
    - **Foreground Keep-Alive Service & Lock-Screen Shade Actions** (`ZothKeepAliveService` + `ZothActionReceiver`): keeps streams alive when switching apps or locking your phone, with direct notification actions for **Copy Reply**, **Read Aloud**, and **Stop Run**.
@@ -57,6 +59,7 @@ zoth-bot-os models
 zoth-bot-os threads
 zoth-bot-os jobs
 zoth-bot-os logs zoth-bot-os 80
+zoth-bot-os telemetry
 zoth-bot-os system
 zoth-bot-os rebuild-apk
 zoth-bot-os url

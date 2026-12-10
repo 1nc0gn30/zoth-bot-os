@@ -95,8 +95,8 @@ public class MainActivity extends AppCompatActivity {
 
     public static final String ACTION_SHORTCUT = "tech.nullai.zothbotos.SHORTCUT";
 
-    private static final String APP_VERSION_NAME = "2.0.0";
-    private static final int APP_VERSION_CODE = 12;
+    private static final String APP_VERSION_NAME = "2.1.0";
+    private static final int APP_VERSION_CODE = 13;
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final String TAILSCALE_PACKAGE = "com.tailscale.ipn";
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
@@ -125,6 +125,10 @@ public class MainActivity extends AppCompatActivity {
     private Button btnOpenTailscale;
     private EditText offlineDraftInput;
     private TextView offlineDraftCountText;
+    private View offlineSnapshotCard;
+    private TextView offlineSnapshotMeta;
+    private TextView offlineSnapshotBody;
+    private boolean volumeUpLongPressHandled = false;
     private Uri pendingDirectCameraUri;
     private File pendingDirectCameraFile;
 
@@ -437,6 +441,10 @@ public class MainActivity extends AppCompatActivity {
         btnOpenTailscale = findViewById(R.id.btnOpenTailscale);
         offlineDraftInput = findViewById(R.id.offlineDraftInput);
         offlineDraftCountText = findViewById(R.id.offlineDraftCountText);
+        offlineSnapshotCard = findViewById(R.id.offlineSnapshotCard);
+        offlineSnapshotMeta = findViewById(R.id.offlineSnapshotMeta);
+        offlineSnapshotBody = findViewById(R.id.offlineSnapshotBody);
+        Button btnCopyOfflineSnapshot = findViewById(R.id.btnCopyOfflineSnapshot);
         Button btnQueueOfflineDraft = findViewById(R.id.btnQueueOfflineDraft);
         Button btnReconnect = findViewById(R.id.btnReconnect);
         Button btnOfflineSettings = findViewById(R.id.btnOfflineSettings);
@@ -486,6 +494,20 @@ public class MainActivity extends AppCompatActivity {
             refreshOfflineDraftCountBadge();
             Toast.makeText(this, "Queued (" + count + ") — will load on reconnect", Toast.LENGTH_SHORT).show();
         });
+        if (btnCopyOfflineSnapshot != null) {
+            btnCopyOfflineSnapshot.setOnClickListener(v -> {
+                String meta = appPrefs.getOfflineSnapshotMeta();
+                String body = appPrefs.getOfflineSnapshotBody();
+                if (body.isEmpty()) return;
+                String full = meta.isEmpty() ? body : (meta + "\n\n" + body);
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("Zoth Offline Briefing", full));
+                    performHaptic("confirm");
+                    Toast.makeText(this, "Offline briefing copied", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
 
         configureWebView();
         configureBackNavigation();
@@ -1546,6 +1568,61 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                && appPrefs != null
+                && appPrefs.isVolumeKeyVoiceEnabled()
+                && pageLoadedSuccessfully
+                && webView != null
+                && (offlineOverlay == null || offlineOverlay.getVisibility() != View.VISIBLE)) {
+            if (event.getRepeatCount() == 0) {
+                volumeUpLongPressHandled = false;
+                event.startTracking();
+            }
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyLongPress(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                && appPrefs != null
+                && appPrefs.isVolumeKeyVoiceEnabled()
+                && pageLoadedSuccessfully
+                && webView != null) {
+            volumeUpLongPressHandled = true;
+            performHaptic("confirm");
+            webView.evaluateJavascript(
+                    "if(window.__zothKeyboardAction){window.__zothKeyboardAction('voice-loop');}",
+                    null
+            );
+            return true;
+        }
+        return super.onKeyLongPress(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                && appPrefs != null
+                && appPrefs.isVolumeKeyVoiceEnabled()
+                && pageLoadedSuccessfully
+                && (offlineOverlay == null || offlineOverlay.getVisibility() != View.VISIBLE)) {
+            if (!volumeUpLongPressHandled && audioManager != null) {
+                audioManager.adjustStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_RAISE,
+                        AudioManager.FLAG_SHOW_UI
+                );
+            }
+            volumeUpLongPressHandled = false;
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && pageLoadedSuccessfully && webView != null) {
             int keyCode = event.getKeyCode();
@@ -1722,12 +1799,29 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void refreshOfflineSnapshotCard() {
+        if (offlineSnapshotCard == null || offlineSnapshotBody == null) return;
+        String body = appPrefs.getOfflineSnapshotBody();
+        String meta = appPrefs.getOfflineSnapshotMeta();
+        if (!TextUtils.isEmpty(body)) {
+            if (offlineSnapshotMeta != null) {
+                offlineSnapshotMeta.setText(meta);
+                offlineSnapshotMeta.setVisibility(TextUtils.isEmpty(meta) ? View.GONE : View.VISIBLE);
+            }
+            offlineSnapshotBody.setText(body);
+            offlineSnapshotCard.setVisibility(View.VISIBLE);
+        } else {
+            offlineSnapshotCard.setVisibility(View.GONE);
+        }
+    }
+
     private void showOfflineOverlay(@Nullable String detail) {
         updateConnectionDot(STATUS_OFFLINE);
         appPrefs.setLastError(detail);
         offlineUrlText.setText(appPrefs.getServerUrl());
         updateOfflineNetworkBanner();
         refreshOfflineDraftCountBadge();
+        refreshOfflineSnapshotCard();
 
         if (!TextUtils.isEmpty(detail)) {
             offlineErrorDetail.setText(detail);
@@ -1783,6 +1877,7 @@ public class MainActivity extends AppCompatActivity {
         SwitchCompat switchPullRefresh = view.findViewById(R.id.switchPullRefresh);
         SwitchCompat switchAppLock = view.findViewById(R.id.switchAppLock);
         SwitchCompat switchHideChrome = view.findViewById(R.id.switchHideChrome);
+        SwitchCompat switchVolumeVoice = view.findViewById(R.id.switchVolumeVoice);
         TextView labelTtsRate = view.findViewById(R.id.labelTtsRate);
         SeekBar seekTtsRate = view.findViewById(R.id.seekTtsRate);
         TextView labelTextZoom = view.findViewById(R.id.labelTextZoom);
@@ -1838,6 +1933,9 @@ public class MainActivity extends AppCompatActivity {
         switchAppLock.setChecked(appPrefs.isAppLockEnabled());
         if (switchHideChrome != null) {
             switchHideChrome.setChecked(appPrefs.isHideFloatingChromeEnabled());
+        }
+        if (switchVolumeVoice != null) {
+            switchVolumeVoice.setChecked(appPrefs.isVolumeKeyVoiceEnabled());
         }
 
         float currentRate = appPrefs.getTtsRate();
@@ -1938,6 +2036,9 @@ public class MainActivity extends AppCompatActivity {
                     if (switchHideChrome != null) {
                         appPrefs.setHideFloatingChromeEnabled(switchHideChrome.isChecked());
                         applyFloatingChromeVisibility();
+                    }
+                    if (switchVolumeVoice != null) {
+                        appPrefs.setVolumeKeyVoiceEnabled(switchVolumeVoice.isChecked());
                     }
                     appPrefs.setTtsRate(0.6f + seekTtsRate.getProgress() * 0.1f);
                     if (seekTextZoom != null) {
@@ -2608,6 +2709,11 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void cacheOfflineSnapshot(String meta, String body) {
+            appPrefs.saveOfflineSnapshot(meta, body);
+        }
+
+        @JavascriptInterface
         public String getNativeCapabilitiesJson() {
             JSONObject obj = new JSONObject();
             try {
@@ -2625,6 +2731,8 @@ public class MainActivity extends AppCompatActivity {
                 obj.put("share_media_upload", true);
                 obj.put("camera_snap", getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY));
                 obj.put("offline_draft_queue", true);
+                obj.put("offline_reader", true);
+                obj.put("volume_voice_hotkey", appPrefs.isVolumeKeyVoiceEnabled());
                 obj.put("dynamic_bot_shortcuts", true);
                 obj.put("foreground_keep_alive", true);
                 obj.put("notif_actions", true);
