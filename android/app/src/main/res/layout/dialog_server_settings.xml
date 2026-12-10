@@ -104,10 +104,24 @@
             android:textColorHint="@color/text_secondary"
             android:textSize="13.5sp" />
 
-        <LinearLayout
+        <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/savedServersContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
             android:orientation="horizontal">
 
             <Button
@@ -245,6 +259,15 @@
             android:textColor="@color/text_primary"
             android:textSize="13.5sp" />
 
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switchHideChrome"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/pref_hide_chrome"
+            android:textColor="@color/text_primary"
+            android:textSize="13.5sp" />
+
         <!-- TTS Speech Speed Slider -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -305,11 +328,23 @@
                 android:id="@+id/btnCheckOta"
                 android:layout_width="0dp"
                 android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn_outline"
                 android:text="@string/action_check_ota"
                 android:textAllCaps="false"
                 android:textColor="@color/gold_primary"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnCopyDiag"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_outline"
+                android:text="@string/action_copy_diag"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
                 android:textSize="12sp" />
 
         </LinearLayout>

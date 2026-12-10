@@ -189,6 +189,32 @@ class AgentJob:
             "event_count": len(self.events),
         }
 
+    def to_snapshot(self) -> dict[str, Any]:
+        """Return full reconstructed state (text, tools, error, usage) for stream reconnect/recovery."""
+        with self._cond:
+            chunks: list[str] = []
+            tools: list[str] = []
+            last_error = ""
+            for ev in self.events:
+                etype = ev.get("type")
+                if etype == "chunk":
+                    chunks.append(str(ev.get("text") or ""))
+                elif etype == "tool":
+                    tname = str(ev.get("name") or ev.get("tool") or "").strip()
+                    if tname and tname not in tools:
+                        tools.append(tname)
+                elif etype == "error":
+                    last_error = str(ev.get("message") or ev.get("error") or "")
+            summary = self.to_summary()
+            duration_sec = round(((self.finished_at or time.time()) - self.created_at), 2)
+            return {
+                **summary,
+                "text": "".join(chunks),
+                "tools": tools,
+                "error": last_error,
+                "duration_sec": duration_sec,
+            }
+
 
 class AgentRunner:
     def __init__(self) -> None:
@@ -750,6 +776,11 @@ def stop_job(job_id: str) -> dict[str, Any]:
 
 def get_job(job_id: str) -> AgentJob | None:
     return RUNNER.get_job(job_id)
+
+
+def get_job_snapshot(job_id: str) -> dict[str, Any] | None:
+    job = RUNNER.get_job(job_id)
+    return job.to_snapshot() if job is not None else None
 
 
 def list_jobs(limit: int = 30) -> list[dict[str, Any]]:

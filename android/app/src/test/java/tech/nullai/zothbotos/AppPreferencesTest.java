@@ -73,10 +73,26 @@ public class AppPreferencesTest {
 
     @Test
     public void formatWidgetStatus_uppercasesAndTruncatesCleanly() {
-        assertEquals("v1.8.0 · READY", AppPreferences.formatWidgetStatus(""));
+        assertEquals("v1.9.0 · READY", AppPreferences.formatWidgetStatus(""));
         assertEquals("10/10 DAEMONS LIVE", AppPreferences.formatWidgetStatus("  10/10   daemons live  "));
         String longStatus = AppPreferences.formatWidgetStatus("This is an extraordinarily long status string for a small widget");
         assertTrue(longStatus.length() <= 26);
         assertTrue(longStatus.endsWith("…"));
+    }
+
+    @Test
+    public void formatDiagnosticsReport_includesCoreRuntimeAndOptionalError() {
+        String report = AppPreferences.formatDiagnosticsReport(
+                "1.9.0", 11, "15", 35, "131.0.0", "zothos.tailb0828c.ts.net:8190/", true, "Wi-Fi", "HTTP 502");
+        assertTrue(report.contains("App: v1.9.0 (code 11)"));
+        assertTrue(report.contains("Android: 15 (API 35)"));
+        assertTrue(report.contains("Server: https://zothos.tailb0828c.ts.net:8190"));
+        assertTrue(report.contains("Tailscale VPN: ACTIVE"));
+        assertTrue(report.contains("Last Error: HTTP 502"));
+
+        String clean = AppPreferences.formatDiagnosticsReport(
+                "1.9.0", 11, "15", 35, "131.0.0", "", false, "Cellular", "");
+        assertFalse(clean.contains("Last Error:"));
+        assertTrue(clean.contains("Tailscale VPN: OFF"));
     }
 }

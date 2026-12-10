@@ -5,10 +5,12 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -47,6 +49,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -89,8 +92,8 @@ public class MainActivity extends AppCompatActivity {
 
     public static final String ACTION_SHORTCUT = "tech.nullai.zothbotos.SHORTCUT";
 
-    private static final String APP_VERSION_NAME = "1.8.0";
-    private static final int APP_VERSION_CODE = 10;
+    private static final String APP_VERSION_NAME = "1.9.0";
+    private static final int APP_VERSION_CODE = 11;
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final String TAILSCALE_PACKAGE = "com.tailscale.ipn";
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
@@ -107,6 +110,7 @@ public class MainActivity extends AppCompatActivity {
     private SwipeRefreshLayout swipeRefresh;
     private WebView webView;
     private ProgressBar progressBar;
+    private View nativeControlsCluster;
     private ImageButton btnRefresh;
     private ImageButton btnSettings;
     private View nativeStatusDot;
@@ -149,6 +153,25 @@ public class MainActivity extends AppCompatActivity {
     private int offlineCountdownSec = 0;
     private boolean isUnlockedForSession = false;
     private long lastBackgroundMs = 0L;
+    private boolean isStreamJobActive = false;
+    private String activeStreamEngine = "agent";
+    private String activeStreamLabel = "";
+    private String activeStreamJobId = "";
+    private boolean localStopReceiverRegistered = false;
+
+    private final BroadcastReceiver localStopRunReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            isStreamJobActive = false;
+            activeStreamJobId = "";
+            if (webView != null) {
+                runOnUiThread(() -> webView.evaluateJavascript(
+                        "if(window.__zothStopActiveRun){window.__zothStopActiveRun();}",
+                        null
+                ));
+            }
+        }
+    };
 
     private final Runnable autoReconnectRunnable = () -> {
         if (!isFinishing() && !isDestroyed()
@@ -396,6 +419,7 @@ public class MainActivity extends AppCompatActivity {
         swipeRefresh = findViewById(R.id.swipeRefresh);
         webView = findViewById(R.id.webView);
         progressBar = findViewById(R.id.progressBar);
+        nativeControlsCluster = findViewById(R.id.nativeControlsCluster);
         btnRefresh = findViewById(R.id.btnRefresh);
         btnSettings = findViewById(R.id.btnSettings);
         nativeStatusDot = findViewById(R.id.nativeStatusDot);
@@ -413,6 +437,7 @@ public class MainActivity extends AppCompatActivity {
 
         configureSystemBars();
         configureSwipeRefresh();
+        applyFloatingChromeVisibility();
         updateConnectionDot(STATUS_LOADING);
 
         btnRefresh.setOnClickListener(v -> {
@@ -490,9 +515,20 @@ public class MainActivity extends AppCompatActivity {
             String botId = intent.getStringExtra("bot");
             boolean voice = intent.getBooleanExtra("voice", false)
                     || "true".equalsIgnoreCase(intent.getStringExtra("voice"));
+            boolean readLast = intent.getBooleanExtra("read_last", false);
 
             if (!isColdLaunch && pageLoadedSuccessfully && webView != null) {
                 deliverShortcutToWeb(tab, engine, voice, botId);
+                if (readLast) {
+                    webView.postDelayed(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript(
+                                    "if(window.__zothReadLastReply){window.__zothReadLastReply();}",
+                                    null
+                            );
+                        }
+                    }, 220L);
+                }
                 return;
             }
             Uri.Builder b = Uri.parse(appPrefs.getServerUrl()).buildUpon();
@@ -507,6 +543,9 @@ public class MainActivity extends AppCompatActivity {
             }
             if (voice) {
                 b.appendQueryParameter("voice", "1");
+            }
+            if (readLast) {
+                b.appendQueryParameter("read_last", "1");
             }
             loadUrlWithAuth(b.build().toString());
             return;
@@ -826,6 +865,19 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void applyFloatingChromeVisibility() {
+        boolean hidden = appPrefs.isHideFloatingChromeEnabled();
+        if (nativeControlsCluster != null) {
+            nativeControlsCluster.setVisibility(hidden ? View.GONE : View.VISIBLE);
+        }
+        if (webView != null && pageLoadedSuccessfully) {
+            webView.evaluateJavascript(
+                    "if(window.__zothChromeHidden){window.__zothChromeHidden(" + hidden + ");}",
+                    null
+            );
+        }
+    }
+
     private void updateConnectionDot(int state) {
         if (nativeStatusDot == null) return;
         int colorRes;
@@ -1104,6 +1156,7 @@ public class MainActivity extends AppCompatActivity {
                     offlineOverlay.setVisibility(View.GONE);
                     appPrefs.markConnectedNow();
                     updateConnectionDot(STATUS_ONLINE);
+                    applyFloatingChromeVisibility();
 
                     if (pendingSharePayloadJson != null) {
                         String payload = pendingSharePayloadJson;
@@ -1650,6 +1703,7 @@ public class MainActivity extends AppCompatActivity {
         Button btnTest = view.findViewById(R.id.btnTestConnection);
         Button btnTailscale = view.findViewById(R.id.btnSettingsTailscale);
         EditText inputUrl = view.findViewById(R.id.inputServerUrl);
+        LinearLayout savedServersContainer = view.findViewById(R.id.savedServersContainer);
         Button btnPresetTailnet = view.findViewById(R.id.btnPresetTailnet);
         Button btnPresetLocal = view.findViewById(R.id.btnPresetLocal);
         EditText inputToken = view.findViewById(R.id.inputAuthToken);
@@ -1660,10 +1714,41 @@ public class MainActivity extends AppCompatActivity {
         SwitchCompat switchAutoRead = view.findViewById(R.id.switchAutoRead);
         SwitchCompat switchPullRefresh = view.findViewById(R.id.switchPullRefresh);
         SwitchCompat switchAppLock = view.findViewById(R.id.switchAppLock);
+        SwitchCompat switchHideChrome = view.findViewById(R.id.switchHideChrome);
         TextView labelTtsRate = view.findViewById(R.id.labelTtsRate);
         SeekBar seekTtsRate = view.findViewById(R.id.seekTtsRate);
         Button btnClearCache = view.findViewById(R.id.btnClearCache);
         Button btnCheckOta = view.findViewById(R.id.btnCheckOta);
+        Button btnCopyDiag = view.findViewById(R.id.btnCopyDiag);
+
+        // Populate saved server history chips
+        if (savedServersContainer != null) {
+            savedServersContainer.removeAllViews();
+            float density = getResources().getDisplayMetrics().density;
+            List<String> saved = appPrefs.getSavedServers();
+            for (String srv : saved) {
+                Button chip = new Button(this);
+                String label = srv.replace("https://", "").replace("http://", "");
+                if (label.length() > 26) label = label.substring(0, 25) + "…";
+                chip.setText(label);
+                chip.setAllCaps(false);
+                chip.setTextSize(11f);
+                chip.setTextColor(ContextCompat.getColor(
+                        this, srv.equals(appPrefs.getServerUrl()) ? R.color.gold_bright : R.color.text_secondary));
+                chip.setBackgroundResource(R.drawable.bg_btn_outline);
+                int padH = (int) (10 * density);
+                int padV = (int) (4 * density);
+                chip.setPadding(padH, padV, padH, padV);
+                chip.setMinHeight(0);
+                chip.setMinimumHeight((int) (30 * density));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, (int) (30 * density));
+                lp.setMarginEnd((int) (6 * density));
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> inputUrl.setText(srv));
+                savedServersContainer.addView(chip);
+            }
+        }
 
         String diagText = "Shell v" + APP_VERSION_NAME + " (code " + APP_VERSION_CODE + ")"
                 + " · Android " + Build.VERSION.RELEASE
@@ -1681,6 +1766,9 @@ public class MainActivity extends AppCompatActivity {
         switchAutoRead.setChecked(appPrefs.isAutoReadRepliesEnabled());
         switchPullRefresh.setChecked(appPrefs.isPullToRefreshEnabled());
         switchAppLock.setChecked(appPrefs.isAppLockEnabled());
+        if (switchHideChrome != null) {
+            switchHideChrome.setChecked(appPrefs.isHideFloatingChromeEnabled());
+        }
 
         float currentRate = appPrefs.getTtsRate();
         int initialProgress = Math.max(0, Math.min(14, Math.round((currentRate - 0.6f) * 10f)));
@@ -1756,6 +1844,10 @@ public class MainActivity extends AppCompatActivity {
                     appPrefs.setAutoReadRepliesEnabled(switchAutoRead.isChecked());
                     appPrefs.setPullToRefreshEnabled(switchPullRefresh.isChecked());
                     appPrefs.setAppLockEnabled(switchAppLock.isChecked());
+                    if (switchHideChrome != null) {
+                        appPrefs.setHideFloatingChromeEnabled(switchHideChrome.isChecked());
+                        applyFloatingChromeVisibility();
+                    }
                     appPrefs.setTtsRate(0.6f + seekTtsRate.getProgress() * 0.1f);
 
                     if (!newUrl.equals(previousUrl) || !newToken.equals(previousToken)
@@ -1802,6 +1894,24 @@ public class MainActivity extends AppCompatActivity {
                         .appendQueryParameter("tab", "system").build().toString());
             }
         });
+
+        if (btnCopyDiag != null) {
+            btnCopyDiag.setOnClickListener(v -> {
+                String report = AppPreferences.formatDiagnosticsReport(
+                        APP_VERSION_NAME,
+                        APP_VERSION_CODE,
+                        Build.VERSION.RELEASE,
+                        Build.VERSION.SDK_INT,
+                        getWebViewVersionLabel(),
+                        appPrefs.getServerUrl(),
+                        isVpnCurrentlyActive(),
+                        getTransportLabel(),
+                        appPrefs.getLastError()
+                );
+                copyToClipboard(report);
+                Toast.makeText(this, "Diagnostics copied to clipboard", Toast.LENGTH_SHORT).show();
+            });
+        }
 
         dialog.show();
     }
@@ -1927,11 +2037,28 @@ public class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         registerNetworkCallback();
+        if (!localStopReceiverRegistered) {
+            try {
+                IntentFilter filter = new IntentFilter(ZothActionReceiver.ACTION_LOCAL_STOP_RUN);
+                ContextCompat.registerReceiver(this, localStopRunReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+                localStopReceiverRegistered = true;
+            } catch (Exception ignored) {
+                localStopReceiverRegistered = false;
+            }
+        }
     }
 
     @Override
     protected void onStop() {
         unregisterNetworkCallback();
+        if (localStopReceiverRegistered) {
+            try {
+                unregisterReceiver(localStopRunReceiver);
+            } catch (Exception ignored) {
+            } finally {
+                localStopReceiverRegistered = false;
+            }
+        }
         cancelOfflineCountdown();
         lastBackgroundMs = System.currentTimeMillis();
         if (webView != null) {
@@ -1962,6 +2089,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         isInForeground = false;
+        if (isStreamJobActive && appPrefs.isBgNotificationsEnabled() && notificationHelper.canPostNotifications()) {
+            ZothKeepAliveService.start(this, activeStreamEngine, activeStreamLabel, activeStreamJobId);
+        }
         if (webView != null) {
             webView.onPause();
         }
@@ -2300,11 +2430,20 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void setActiveJobNotification(boolean active, String engine, String label) {
+            setActiveJobNotificationWithId(active, engine, label, "");
+        }
+
+        @JavascriptInterface
+        public void setActiveJobNotificationWithId(boolean active, String engine, String label, String jobId) {
+            isStreamJobActive = active;
+            activeStreamEngine = engine != null ? engine : "agent";
+            activeStreamLabel = label != null ? label : "";
+            activeStreamJobId = jobId != null ? jobId : "";
             if (!appPrefs.isBgNotificationsEnabled()) {
                 return;
             }
             if (active && !isInForeground) {
-                notificationHelper.showLiveStreamingNotification(engine != null ? engine : "agent", label);
+                ZothKeepAliveService.start(MainActivity.this, activeStreamEngine, activeStreamLabel, activeStreamJobId);
             } else if (!active) {
                 notificationHelper.cancelLiveStreamingNotification();
             }
@@ -2377,6 +2516,8 @@ public class MainActivity extends AppCompatActivity {
                 obj.put("camera_snap", getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY));
                 obj.put("offline_draft_queue", true);
                 obj.put("dynamic_bot_shortcuts", true);
+                obj.put("foreground_keep_alive", true);
+                obj.put("notif_actions", true);
                 obj.put("home_widget", true);
                 obj.put("quick_tile", true);
                 obj.put("keyboard_shortcuts", true);

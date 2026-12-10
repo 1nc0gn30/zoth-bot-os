@@ -39,7 +39,7 @@
             android:fontFamily="monospace"
             android:text="@string/widget_subtitle"
             android:textColor="@color/gold_primary"
-            android:textSize="10sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout

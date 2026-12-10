@@ -6,6 +6,8 @@
   const CHAT_STORAGE_KEY = 'zoth_bot_chat_history_v1';
   const CHAT_DRAFT_KEY = 'zoth_bot_composer_draft_v1';
   const ACTIVE_THREAD_KEY = 'zoth_bot_active_thread_id_v1';
+  const ACTIVE_JOB_KEY = 'zoth_bot_active_job_v1';
+  const SNIPPETS_STORAGE_KEY = 'zoth_bot_snippets_v1';
   const MAX_PERSISTED_MESSAGES = 60;
 
   const state = {
@@ -92,15 +94,30 @@
       return `@@INLINECODE_${idx}@@`;
     });
 
+    const mdLinks = [];
+    out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+      const idx = mdLinks.length;
+      mdLinks.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+      return `@@MDLINK_${idx}@@`;
+    });
+
     out = out
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
       .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>')
       .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 
+    mdLinks.forEach((snippet, idx) => {
+      out = out.replace(`@@MDLINK_${idx}@@`, snippet);
+    });
     inlineCode.forEach((snippet, idx) => {
       out = out.replace(`@@INLINECODE_${idx}@@`, snippet);
     });
     return out;
+  }
+
+  function parseTableRowCells(line) {
+    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
   }
 
   function renderMarkdown(raw) {
@@ -140,7 +157,8 @@
       listType = null;
     };
 
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       const trimmed = line.trim();
 
       if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) {
@@ -156,12 +174,68 @@
         continue;
       }
 
+      // Horizontal rule
+      if (/^([-*_]){3,}$/.test(trimmed)) {
+        flushPara();
+        closeList();
+        parts.push('<hr class="md-hr">');
+        continue;
+      }
+
+      // GFM Pipe Table (header row + separator row)
+      if (trimmed.includes('|') && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]+$/.test(lines[i + 1].trim())) {
+        flushPara();
+        closeList();
+        const headers = parseTableRowCells(trimmed);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim().includes('|')) {
+          rows.push(parseTableRowCells(lines[i]));
+          i++;
+        }
+        i--;
+        const thead = `<thead><tr>${headers.map((h) => `<th>${formatInlineMarkdown(h)}</th>`).join('')}</tr></thead>`;
+        const tbody = rows.length
+          ? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td>${formatInlineMarkdown(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
+          : '';
+        parts.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      // Blockquote (escaped > is &gt;)
+      if (/^&gt;\s?/.test(trimmed)) {
+        flushPara();
+        closeList();
+        const qLines = [];
+        while (i < lines.length && /^&gt;\s?/.test(lines[i].trim())) {
+          qLines.push(lines[i].trim().replace(/^&gt;\s?/, ''));
+          i++;
+        }
+        i--;
+        parts.push(`<blockquote class="md-quote">${qLines.map(formatInlineMarkdown).join('<br>')}</blockquote>`);
+        continue;
+      }
+
       const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
       if (headingMatch) {
         flushPara();
         closeList();
         const level = Math.min(headingMatch[1].length, 3);
         parts.push(`<h${level + 2} class="md-h${level}">${formatInlineMarkdown(headingMatch[2])}</h${level + 2}>`);
+        continue;
+      }
+
+      // Task list item (- [x] or - [ ])
+      const taskMatch = trimmed.match(/^[-*]\s+\[([ xX])\]\s+(.+)$/);
+      if (taskMatch) {
+        flushPara();
+        if (listType !== 'ul') {
+          closeList();
+          parts.push('<ul class="md-list">');
+          listType = 'ul';
+        }
+        const checked = taskMatch[1].toLowerCase() === 'x';
+        parts.push(`<li class="md-task"><span class="md-task-box">${checked ? '☑' : '☐'}</span>${formatInlineMarkdown(taskMatch[2])}</li>`);
         continue;
       }
 
@@ -621,7 +695,8 @@
       const count = Number(t.message_count || 0);
       const eng = (t.engine || 'hermes').toUpperCase();
       const title = String(t.title || 'Untitled Thread');
-      const label = `${title} · ${eng} (${count})`;
+      const pinPrefix = t.pinned ? '★ ' : '';
+      const label = `${pinPrefix}${title} · ${eng} (${count})`;
       const selected = t.id === state.activeThreadId ? ' selected' : '';
       opts.push(`<option value="${escapeHtml(t.id)}"${selected}>${escapeHtml(label)}</option>`);
     });
@@ -814,6 +889,7 @@
     const rawEngine = (params.get('engine') || '').trim().toLowerCase();
     const rawBot = (params.get('bot') || '').trim();
     const wantVoice = params.get('voice') === '1' || params.get('voice') === 'true';
+    const wantReadLast = params.get('read_last') === '1' || params.get('read_last') === 'true';
     const validTabs = ['chat', 'bots', 'bolt', 'convos', 'social', 'cove', 'system'];
     const targetTab = validTabs.includes(rawTab) ? rawTab : '';
 
@@ -860,7 +936,12 @@
       setTimeout(() => toggleVoiceInput(true), 320);
     }
 
-    if (shareTitle || shareText || shareUrl || targetTab || rawEngine || rawBot || wantVoice) {
+    if (wantReadLast) {
+      switchTab('chat');
+      setTimeout(() => window.__zothReadLastReply?.(), 420);
+    }
+
+    if (shareTitle || shareText || shareUrl || targetTab || rawEngine || rawBot || wantVoice || wantReadLast) {
       try {
         window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
       } catch {}
@@ -1037,7 +1118,23 @@
     if (m.attachments && m.attachments.length) {
       const attRow = document.createElement('div');
       attRow.className = 'msg-attachments';
-      attRow.innerHTML = m.attachments.map((a) => `<span class="attach-chip">📎 ${escapeHtml(a.name || a.filename || a.path)}</span>`).join('');
+      attRow.innerHTML = m.attachments.map((a) => {
+        const label = a.name || a.filename || a.path || 'file';
+        const url = a.url || '';
+        const isImg = Boolean(
+          url && (
+            String(a.mime || '').startsWith('image/') ||
+            /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(label)
+          )
+        );
+        if (isImg) {
+          return `<button type="button" class="msg-att-img-btn" data-lightbox-src="${escapeHtml(url)}" data-lightbox-title="${escapeHtml(label)}">` +
+            `<img class="msg-att-img" src="${escapeHtml(url)}" alt="${escapeHtml(label)}">` +
+            `<span class="msg-att-img-cap">${escapeHtml(label)}</span>` +
+          `</button>`;
+        }
+        return `<span class="attach-chip">📎 ${escapeHtml(label)}</span>`;
+      }).join('');
       wrap.appendChild(attRow);
     }
 
@@ -1053,6 +1150,16 @@
     bubble.innerHTML = m.text ? renderMarkdown(m.text) : (m.streaming ? '<em>Thinking…</em>' : '');
     wrap.appendChild(bubble);
 
+    if (m.role === 'user' && m.text) {
+      const uActions = document.createElement('div');
+      uActions.className = 'msg-actions';
+      uActions.innerHTML = `
+        <button type="button" class="ghost-btn ghost-btn--sm" data-msg-edit="${escapeHtml(m.id || '')}">✎ Edit</button>
+        <button type="button" class="ghost-btn ghost-btn--sm" data-msg-copy="${escapeHtml(m.id || '')}">Copy</button>
+      `;
+      wrap.appendChild(uActions);
+    }
+
     if (m.role !== 'user' && !m.streaming && m.text) {
       const actions = document.createElement('div');
       actions.className = 'msg-actions';
@@ -1064,6 +1171,7 @@
       else if (totTok) usageParts.push(`${totTok} tok`);
       actions.innerHTML = `
         <button type="button" class="ghost-btn ghost-btn--sm" data-msg-copy="${escapeHtml(m.id || '')}">Copy</button>
+        <button type="button" class="ghost-btn ghost-btn--sm" data-msg-retry="${escapeHtml(m.id || '')}">↻ Retry</button>
         <button type="button" class="ghost-btn ghost-btn--sm" data-msg-speak="${escapeHtml(m.id || '')}">🔊 Listen</button>
         <button type="button" class="ghost-btn ghost-btn--sm" data-msg-share="${escapeHtml(m.id || '')}">Share</button>
         <button type="button" class="ghost-btn ghost-btn--sm" data-msg-signal="${escapeHtml(m.id || '')}">Signal</button>
@@ -1089,17 +1197,235 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
-  function setStreamingUi(isStreaming, promptLabel = '') {
+  function setStreamingUi(isStreaming, promptLabel = '', jobId = '') {
     $('#chat-stop-btn')?.classList.toggle('is-hidden', !isStreaming);
     const sendBtn = $('#chat-send-btn');
     if (sendBtn) sendBtn.disabled = isStreaming;
     try {
       window.ZothNative?.setKeepScreenOn?.(Boolean(isStreaming));
-      window.ZothNative?.setActiveJobNotification?.(
-        Boolean(isStreaming),
-        state.engine || 'agent',
-        promptLabel ? String(promptLabel).slice(0, 80) : ''
-      );
+      if (window.ZothNative && typeof window.ZothNative.setActiveJobNotificationWithId === 'function') {
+        window.ZothNative.setActiveJobNotificationWithId(
+          Boolean(isStreaming),
+          state.engine || 'agent',
+          promptLabel ? String(promptLabel).slice(0, 80) : '',
+          jobId || state.activeJobId || ''
+        );
+      } else {
+        window.ZothNative?.setActiveJobNotification?.(
+          Boolean(isStreaming),
+          state.engine || 'agent',
+          promptLabel ? String(promptLabel).slice(0, 80) : ''
+        );
+      }
+    } catch {}
+  }
+
+  function saveActiveJobPointer(jobId, msgId, engine, model) {
+    try {
+      if (jobId) {
+        localStorage.setItem(ACTIVE_JOB_KEY, JSON.stringify({ jobId, msgId, engine, model, ts: Date.now() }));
+      } else {
+        localStorage.removeItem(ACTIVE_JOB_KEY);
+      }
+    } catch {}
+  }
+
+  function readActiveJobPointer() {
+    try {
+      const raw = localStorage.getItem(ACTIVE_JOB_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.jobId && Date.now() - (parsed.ts || 0) < 30 * 60 * 1000) {
+        return parsed;
+      }
+    } catch {}
+    return null;
+  }
+
+  function attachToJobStream(jobId, assistantMsg, promptLabel = '') {
+    if (!jobId || !assistantMsg) return;
+    if (state.eventSource) {
+      try { state.eventSource.close(); } catch {}
+      state.eventSource = null;
+    }
+    state.activeJobId = jobId;
+    saveActiveJobPointer(jobId, assistantMsg.id, assistantMsg.engine || state.engine, assistantMsg.model || state.model);
+    setStreamingUi(true, promptLabel, jobId);
+
+    const es = new EventSource(`/api/chat/stream/${encodeURIComponent(jobId)}`);
+    state.eventSource = es;
+    // Track replayed vs incremental stream cleanly
+    let replayedBuffer = '';
+
+    const handleEventPayload = (rawData) => {
+      if (!rawData) return;
+      let evt = null;
+      try {
+        evt = JSON.parse(rawData);
+      } catch {
+        replayedBuffer += rawData;
+        assistantMsg.text = replayedBuffer;
+        updateStreamingNode(assistantMsg);
+        return;
+      }
+
+      const type = evt.type || evt.event || '';
+      if (evt.session_id || evt.sessionId) setSessionId(evt.session_id || evt.sessionId);
+
+      if (type === 'tool_call' || type === 'tool' || evt.tool || evt.tool_name) {
+        const toolName = evt.tool || evt.tool_name || evt.name || 'tool';
+        if (!assistantMsg.tools.includes(toolName)) assistantMsg.tools.push(toolName);
+        updateStreamingNode(assistantMsg);
+        return;
+      }
+
+      if (type === 'error' || evt.error) {
+        assistantMsg.text = `${replayedBuffer || assistantMsg.text || ''}\n\n**Error:** ${evt.error || evt.message || 'Stream error'}`.trim();
+        assistantMsg.streaming = false;
+        saveActiveJobPointer(null);
+        saveChatHistory();
+        syncActiveThread();
+        updateStreamingNode(assistantMsg);
+        stopActiveChat(false);
+        handleAssistantCompletion(assistantMsg, true);
+        recoverOrPollActiveJobs(false);
+        return;
+      }
+
+      if (type === 'done' || type === 'complete' || evt.done === true) {
+        if (evt.text && !replayedBuffer && !assistantMsg.text) assistantMsg.text = evt.text;
+        if (evt.usage && typeof evt.usage === 'object') assistantMsg.usage = evt.usage;
+        if (evt.duration_sec != null) assistantMsg.duration_sec = evt.duration_sec;
+        assistantMsg.streaming = false;
+        saveActiveJobPointer(null);
+        saveChatHistory();
+        syncActiveThread();
+        updateStreamingNode(assistantMsg);
+        stopActiveChat(false);
+        handleAssistantCompletion(assistantMsg, false);
+        recoverOrPollActiveJobs(false);
+        return;
+      }
+
+      const chunk = evt.delta ?? evt.token ?? evt.chunk ?? evt.text ?? evt.content ?? '';
+      if (chunk) {
+        replayedBuffer += chunk;
+        assistantMsg.text = replayedBuffer;
+        updateStreamingNode(assistantMsg);
+      }
+    };
+
+    es.onmessage = (e) => handleEventPayload(e.data);
+    ['chunk', 'text', 'token', 'delta', 'tool', 'tool_call', 'done', 'complete', 'session', 'error'].forEach((evtName) => {
+      es.addEventListener(evtName, (e) => {
+        if (e.data) {
+          try {
+            const parsed = JSON.parse(e.data);
+            handleEventPayload(JSON.stringify({ type: evtName, ...parsed }));
+          } catch {
+            handleEventPayload(JSON.stringify({ type: evtName, text: e.data }));
+          }
+        } else if (evtName === 'done' || evtName === 'complete') {
+          assistantMsg.streaming = false;
+          saveActiveJobPointer(null);
+          saveChatHistory();
+          syncActiveThread();
+          updateStreamingNode(assistantMsg);
+          stopActiveChat(false);
+          handleAssistantCompletion(assistantMsg, false);
+        }
+      });
+    });
+
+    es.onerror = () => {
+      if (state.eventSource === es) {
+        try { es.close(); } catch {}
+        state.eventSource = null;
+      }
+      // Check server job snapshot instead of silently losing the reply when Android sleeps!
+      if (assistantMsg.streaming && state.activeJobId === jobId) {
+        setTimeout(() => recoverOrPollActiveJobs(true), 1200);
+      }
+    };
+  }
+
+  async function recoverOrPollActiveJobs(autoRecoverSaved = false) {
+    try {
+      const data = await apiJson('/api/chat/jobs');
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      const running = jobs.filter((j) => j.status === 'running' || j.status === 'queued');
+
+      const bar = $('#active-jobs-bar');
+      if (bar) {
+        if (!running.length) {
+          bar.classList.add('is-hidden');
+          bar.innerHTML = '';
+        } else {
+          const top = running[0];
+          const elapsed = Math.max(0, Math.round(Date.now() / 1000 - (top.created_at || Date.now() / 1000)));
+          const isAttached = state.activeJobId === top.job_id && Boolean(state.eventSource);
+          bar.classList.remove('is-hidden');
+          bar.innerHTML = `
+            <span class="active-job-meta">
+              <span class="status-dot is-ok" aria-hidden="true"></span>
+              <span>${running.length} active · ${escapeHtml((top.engine || 'agent').toUpperCase())} · ${elapsed}s${top.prompt_preview ? ` · ${escapeHtml(top.prompt_preview.slice(0, 38))}` : ''}</span>
+            </span>
+            <span class="active-job-actions">
+              ${!isAttached ? `<button type="button" class="btn-primary ghost-btn--sm" data-attach-job="${escapeHtml(top.job_id)}">Attach</button>` : ''}
+              <button type="button" class="btn-danger ghost-btn--sm" data-stop-job="${escapeHtml(top.job_id)}">Stop</button>
+            </span>
+          `;
+        }
+      }
+
+      if (!autoRecoverSaved) return;
+      const saved = readActiveJobPointer();
+      if (!saved || !saved.jobId) return;
+      if (state.activeJobId === saved.jobId && state.eventSource) return;
+
+      const snapRes = await apiJson(`/api/chat/jobs/${encodeURIComponent(saved.jobId)}`);
+      const snap = snapRes?.job;
+      if (!snap) {
+        saveActiveJobPointer(null);
+        return;
+      }
+
+      let targetMsg = state.messages.find((m) => m.id === saved.msgId);
+      if (!targetMsg) {
+        targetMsg = {
+          id: saved.msgId || `a-${Date.now()}`,
+          role: 'assistant',
+          engine: snap.engine || saved.engine || state.engine,
+          model: snap.model || saved.model || state.model,
+          text: snap.text || '',
+          tools: Array.isArray(snap.tools) ? snap.tools : [],
+          streaming: snap.status === 'running' || snap.status === 'queued'
+        };
+        state.messages.push(targetMsg);
+        renderChatFeed();
+      }
+
+      if (snap.status === 'running' || snap.status === 'queued') {
+        targetMsg.text = snap.text || targetMsg.text || '';
+        targetMsg.tools = Array.isArray(snap.tools) ? snap.tools : targetMsg.tools;
+        targetMsg.streaming = true;
+        updateStreamingNode(targetMsg);
+        attachToJobStream(snap.job_id, targetMsg, snap.prompt_preview || '');
+        toast(`Reattached to live ${(snap.engine || 'agent').toUpperCase()} stream`);
+      } else {
+        targetMsg.text = snap.text || targetMsg.text || (snap.error ? `**Error:** ${snap.error}` : '_Completed._');
+        targetMsg.tools = Array.isArray(snap.tools) ? snap.tools : targetMsg.tools;
+        if (snap.usage && Object.keys(snap.usage).length) targetMsg.usage = snap.usage;
+        if (snap.duration_sec != null) targetMsg.duration_sec = snap.duration_sec;
+        if (snap.session_id) setSessionId(snap.session_id);
+        targetMsg.streaming = false;
+        saveActiveJobPointer(null);
+        saveChatHistory();
+        syncActiveThread();
+        updateStreamingNode(targetMsg);
+        setStreamingUi(false);
+        toast(`Recovered ${(snap.engine || 'agent').toUpperCase()} reply`);
+      }
     } catch {}
   }
 
@@ -1124,15 +1450,16 @@
     }
   }
 
-  async function stopActiveChat() {
+  async function stopActiveChat(notifyServer = true) {
     if (state.eventSource) {
       state.eventSource.close();
       state.eventSource = null;
     }
     const jobId = state.activeJobId;
     state.activeJobId = null;
+    saveActiveJobPointer(null);
     setStreamingUi(false);
-    if (jobId) {
+    if (notifyServer && jobId) {
       fetch(`/api/chat/stop/${encodeURIComponent(jobId)}`, { method: 'POST' }).catch(() => {});
     }
   }
@@ -1220,94 +1547,8 @@
       }
 
       if (!jobId) throw new Error('Backend did not return a job_id');
-
-      state.activeJobId = jobId;
-      const es = new EventSource(`/api/chat/stream/${encodeURIComponent(jobId)}`);
-      state.eventSource = es;
-
-      const handleEventPayload = (rawData) => {
-        if (!rawData) return;
-        let evt = null;
-        try {
-          evt = JSON.parse(rawData);
-        } catch {
-          assistantMsg.text += rawData;
-          updateStreamingNode(assistantMsg);
-          return;
-        }
-
-        const type = evt.type || evt.event || '';
-        if (evt.session_id || evt.sessionId) setSessionId(evt.session_id || evt.sessionId);
-
-        if (type === 'tool_call' || type === 'tool' || evt.tool || evt.tool_name) {
-          const toolName = evt.tool || evt.tool_name || evt.name || 'tool';
-          if (!assistantMsg.tools.includes(toolName)) assistantMsg.tools.push(toolName);
-          updateStreamingNode(assistantMsg);
-          return;
-        }
-
-        if (type === 'error' || evt.error) {
-          assistantMsg.text += `\n\n**Error:** ${evt.error || evt.message || 'Stream error'}`;
-          assistantMsg.streaming = false;
-          saveChatHistory();
-          syncActiveThread();
-          updateStreamingNode(assistantMsg);
-          stopActiveChat();
-          handleAssistantCompletion(assistantMsg, true);
-          return;
-        }
-
-        if (type === 'done' || type === 'complete' || evt.done === true) {
-          if (evt.text && !assistantMsg.text) assistantMsg.text = evt.text;
-          if (evt.usage && typeof evt.usage === 'object') assistantMsg.usage = evt.usage;
-          if (evt.duration_sec != null) assistantMsg.duration_sec = evt.duration_sec;
-          assistantMsg.streaming = false;
-          saveChatHistory();
-          syncActiveThread();
-          updateStreamingNode(assistantMsg);
-          stopActiveChat();
-          handleAssistantCompletion(assistantMsg, false);
-          return;
-        }
-
-        const chunk = evt.delta ?? evt.token ?? evt.chunk ?? evt.text ?? evt.content ?? '';
-        if (chunk) {
-          assistantMsg.text += chunk;
-          updateStreamingNode(assistantMsg);
-        }
-      };
-
-      es.onmessage = (e) => handleEventPayload(e.data);
-      ['chunk', 'text', 'token', 'delta', 'tool', 'tool_call', 'done', 'complete', 'session', 'error'].forEach((evtName) => {
-        es.addEventListener(evtName, (e) => {
-          if (e.data) {
-            try {
-              const parsed = JSON.parse(e.data);
-              handleEventPayload(JSON.stringify({ type: evtName, ...parsed }));
-            } catch {
-              handleEventPayload(JSON.stringify({ type: evtName, text: e.data }));
-            }
-          } else if (evtName === 'done' || evtName === 'complete') {
-            assistantMsg.streaming = false;
-            saveChatHistory();
-            syncActiveThread();
-            updateStreamingNode(assistantMsg);
-            stopActiveChat();
-            handleAssistantCompletion(assistantMsg, false);
-          }
-        });
-      });
-
-      es.onerror = () => {
-        if (assistantMsg.streaming) {
-          assistantMsg.streaming = false;
-          if (!assistantMsg.text) assistantMsg.text = '_Stream closed._';
-          saveChatHistory();
-          syncActiveThread();
-          updateStreamingNode(assistantMsg);
-        }
-        stopActiveChat();
-      };
+      attachToJobStream(jobId, assistantMsg, trimmed);
+      recoverOrPollActiveJobs(false);
     } catch (err) {
       assistantMsg.text = `**Request failed:** ${err.message}`;
       assistantMsg.streaming = false;
@@ -1370,7 +1611,10 @@
             <div>${escapeHtml(text)}</div>
             ${meta ? `<div class="continuity-meta">${escapeHtml(meta)}</div>` : ''}
           </div>
-          <button class="ghost-btn ghost-btn--sm" type="button" data-resolve-continuity="${escapeHtml(id)}">Mark Resolved</button>
+          <div class="continuity-actions">
+            <button class="ghost-btn ghost-btn--sm" type="button" data-ask-continuity="${escapeHtml(text)}" data-ask-family="${escapeHtml(item.family || '')}">Ask Agent</button>
+            <button class="ghost-btn ghost-btn--sm" type="button" data-resolve-continuity="${escapeHtml(id)}">Mark Resolved</button>
+          </div>
         </div>
       `;
     }).join('');
@@ -3233,6 +3477,21 @@
     });
 
     $('#continuity-list')?.addEventListener('click', (e) => {
+      const askBtn = e.target.closest('[data-ask-continuity]');
+      if (askBtn) {
+        const fam = (askBtn.dataset.askFamily || '').toLowerCase();
+        if (['hermes', 'agy', 'cove'].includes(fam)) setEngine(fam);
+        switchTab('chat');
+        const input = $('#chat-input');
+        if (input) {
+          input.value = `Review and help finish this open continuity thread: "${askBtn.dataset.askContinuity}"`;
+          input.style.height = 'auto';
+          input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+          input.focus();
+        }
+        toast('Continuity item loaded into Chat');
+        return;
+      }
       const btn = e.target.closest('[data-resolve-continuity]');
       if (btn) resolveContinuityItem(btn.dataset.resolveContinuity);
     });
@@ -3475,6 +3734,19 @@
       if (btn) promoteScannedProject(Number(btn.dataset.promoteProject));
     });
     $('#bots-list')?.addEventListener('click', (e) => {
+      const chatBtn = e.target.closest('[data-bot-quick-chat]');
+      if (chatBtn) {
+        e.stopPropagation();
+        const b = state.bots.find((x) => x.id === chatBtn.dataset.botQuickChat);
+        if (b) {
+          setActiveBotId(b.id, false);
+          if (b.default_engine && ['hermes', 'agy', 'cove'].includes(b.default_engine)) setEngine(b.default_engine);
+          switchTab('chat');
+          $('#chat-input')?.focus();
+          toast(`Chatting as ${b.name}`);
+        }
+        return;
+      }
       const card = e.target.closest('[data-bot-id]');
       if (card) selectBotDetail(card.dataset.botId);
     });
@@ -3495,6 +3767,66 @@
     $('#tools-launchpad-grid')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-launch-tab]');
       if (btn) switchTab(btn.dataset.launchTab);
+    });
+
+    $('#thread-manage-btn')?.addEventListener('click', openThreadsSheet);
+    $('#threads-sheet-close')?.addEventListener('click', closeThreadsSheet);
+    $('#threads-sheet-new')?.addEventListener('click', () => {
+      closeThreadsSheet();
+      startNewThread(false);
+    });
+    $('#threads-sheet-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === $('#threads-sheet-backdrop')) closeThreadsSheet();
+    });
+    let threadSearchTimer = null;
+    $('#threads-search-input')?.addEventListener('input', (e) => {
+      clearTimeout(threadSearchTimer);
+      threadSearchTimer = setTimeout(() => renderThreadsManager(e.target.value), 160);
+    });
+    $('#threads-mgr-list')?.addEventListener('click', handleThreadsManagerClick);
+    $('#media-lightbox-close')?.addEventListener('click', closeMediaLightbox);
+    $('#media-lightbox-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === $('#media-lightbox-backdrop')) closeMediaLightbox();
+    });
+    $('#slash-save-snippet-btn')?.addEventListener('click', saveCurrentDraftAsSnippet);
+    $('#active-jobs-bar')?.addEventListener('click', async (e) => {
+      const attachBtn = e.target.closest('[data-attach-job]');
+      if (attachBtn) {
+        const jid = attachBtn.dataset.attachJob;
+        try {
+          const snapRes = await apiJson(`/api/chat/jobs/${encodeURIComponent(jid)}`);
+          const snap = snapRes?.job;
+          if (!snap) return;
+          const msg = {
+            id: `a-job-${Date.now()}`,
+            role: 'assistant',
+            engine: snap.engine || state.engine,
+            model: snap.model || state.model,
+            text: snap.text || '',
+            tools: Array.isArray(snap.tools) ? snap.tools : [],
+            streaming: snap.status === 'running' || snap.status === 'queued'
+          };
+          state.messages.push(msg);
+          renderChatFeed();
+          if (msg.streaming) {
+            attachToJobStream(jid, msg, snap.prompt_preview || '');
+          } else {
+            saveChatHistory();
+          }
+          toast(`Attached to ${(snap.engine || 'agent').toUpperCase()} run`);
+        } catch (err) {
+          toast(`Attach failed: ${err.message}`);
+        }
+        return;
+      }
+      const stopBtn = e.target.closest('[data-stop-job]');
+      if (stopBtn) {
+        const jid = stopBtn.dataset.stopJob;
+        await fetch(`/api/chat/stop/${encodeURIComponent(jid)}`, { method: 'POST' }).catch(() => {});
+        if (state.activeJobId === jid) stopActiveChat(false);
+        toast('Stopped host agent run');
+        setTimeout(() => recoverOrPollActiveJobs(false), 350);
+      }
     });
 
     // In-App OTA Self-Update, Native Shell Controls & Signal Quick Notify
@@ -3748,9 +4080,12 @@
                 <span class="bot-tag-code">${escapeHtml(b.memory_tag)}</span>
               </div>
               <div class="list-card-sub">${escapeHtml(b.tagline || b.domain || b.project_path || 'Dedicated project bot')}</div>
-              <div class="list-card-meta">
-                <span>${Number(b.memory_count || 0)} memories (${Number(b.pinned_memory_count || 0)} pinned)</span>
-                ${b.auto_created ? '<span class="count-pill">AUTO</span>' : ''}
+              <div class="bot-card-foot">
+                <div class="list-card-meta">
+                  <span>${Number(b.memory_count || 0)} ${Number(b.memory_count || 0) === 1 ? 'memory' : 'memories'} (${Number(b.pinned_memory_count || 0)} pinned)</span>
+                  ${b.auto_created ? '<span class="count-pill">AUTO</span>' : ''}
+                </div>
+                <button type="button" class="ghost-btn ghost-btn--sm" data-bot-quick-chat="${escapeHtml(b.id)}">Chat →</button>
               </div>
             </article>
           `).join('');
@@ -4426,6 +4761,7 @@
       });
       botsGrid.innerHTML = items.join('');
     }
+    renderSnippetsGrid();
     bd.classList.remove('is-hidden');
     haptic('tap');
   }
@@ -4455,6 +4791,31 @@
       haptic('confirm');
       return;
     }
+    const delSnipBtn = e.target.closest('[data-del-snippet]');
+    if (delSnipBtn) {
+      e.stopPropagation();
+      deleteSavedSnippet(Number(delSnipBtn.dataset.delSnippet));
+      return;
+    }
+    const snipBtn = e.target.closest('[data-use-snippet]');
+    if (snipBtn) {
+      const list = readSavedSnippets();
+      const chosen = list[Number(snipBtn.dataset.useSnippet)];
+      if (chosen) {
+        closeSlashSheet();
+        switchTab('chat');
+        const input = $('#chat-input');
+        if (input) {
+          input.value = chosen;
+          input.style.height = 'auto';
+          input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+          try { localStorage.setItem(CHAT_DRAFT_KEY, chosen); } catch {}
+          input.focus();
+        }
+        haptic('confirm');
+      }
+      return;
+    }
     const actBtn = e.target.closest('[data-slash-action]');
     if (!actBtn) return;
     const act = actBtn.dataset.slashAction;
@@ -4477,18 +4838,214 @@
     } else if (act === 'check-update') {
       switchTab('system');
       checkAppUpdate(true);
+    } else if (act === 'manage-threads') {
+      openThreadsSheet();
     } else if (act === 'new-thread') {
       startNewThread(false);
     } else if (act === 'paste-clipboard') {
       pasteClipboardIntoChat();
     } else if (act === 'read-last') {
-      const lastAsst = [...state.messages].reverse().find((m) => m.role !== 'user' && m.text);
-      if (!lastAsst) return toast('No assistant reply to read yet');
-      speakReplyText(lastAsst.id, lastAsst.text, null);
+      window.__zothReadLastReply?.();
     } else if (act === 'snap-photo') {
       window.ZothNative?.capturePhotoAndAttach?.();
     } else if (act === 'native-settings') {
       window.ZothNative?.openSettings?.();
+    }
+  }
+
+  function readSavedSnippets() {
+    try {
+      const raw = localStorage.getItem(SNIPPETS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(parsed) && parsed.length) return parsed;
+    } catch {}
+    return [
+      'Give me a 3-bullet status brief on active repos & daemons.',
+      'Summarize open Chronicle Vault continuity items by priority.'
+    ];
+  }
+
+  function writeSavedSnippets(list) {
+    try { localStorage.setItem(SNIPPETS_STORAGE_KEY, JSON.stringify(list.slice(0, 12))); } catch {}
+  }
+
+  function renderSnippetsGrid() {
+    const grid = $('#slash-snippets-grid');
+    if (!grid) return;
+    const list = readSavedSnippets();
+    if (!list.length) {
+      grid.innerHTML = '<div class="empty-inline">Type a prompt in Chat, then tap + Save Draft.</div>';
+      return;
+    }
+    grid.innerHTML = list.map((txt, idx) => `
+      <button type="button" class="slash-chip" data-use-snippet="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(txt)}</span>
+        <span data-del-snippet="${idx}" role="button" aria-label="Delete snippet" style="opacity:0.65;padding:0 3px;">×</span>
+      </button>
+    `).join('');
+  }
+
+  function saveCurrentDraftAsSnippet() {
+    const draft = ($('#chat-input')?.value || '').trim();
+    if (!draft) {
+      toast('Type a prompt in Chat first to save it');
+      return;
+    }
+    const list = readSavedSnippets().filter((s) => s !== draft);
+    list.unshift(draft.slice(0, 260));
+    writeSavedSnippets(list);
+    renderSnippetsGrid();
+    haptic('confirm');
+    toast('Saved prompt snippet');
+  }
+
+  function deleteSavedSnippet(idx) {
+    const list = readSavedSnippets();
+    list.splice(idx, 1);
+    writeSavedSnippets(list);
+    renderSnippetsGrid();
+  }
+
+  function openMediaLightbox(src, title) {
+    const bd = $('#media-lightbox-backdrop');
+    const img = $('#media-lightbox-img');
+    const tit = $('#media-lightbox-title');
+    const dl = $('#media-lightbox-download');
+    if (!bd || !img || !src) return;
+    img.src = src;
+    img.alt = title || 'Attached image preview';
+    if (tit) tit.textContent = title || 'Image Preview';
+    if (dl) {
+      dl.href = src;
+      dl.setAttribute('download', title || 'zoth-media.png');
+    }
+    bd.classList.remove('is-hidden');
+    haptic('tap');
+  }
+
+  function closeMediaLightbox() {
+    $('#media-lightbox-backdrop')?.classList.add('is-hidden');
+  }
+
+  async function openThreadsSheet() {
+    const bd = $('#threads-sheet-backdrop');
+    if (!bd) return;
+    bd.classList.remove('is-hidden');
+    haptic('tap');
+    const q = $('#threads-search-input')?.value || '';
+    await renderThreadsManager(q);
+  }
+
+  function closeThreadsSheet() {
+    $('#threads-sheet-backdrop')?.classList.add('is-hidden');
+  }
+
+  async function renderThreadsManager(query = '') {
+    const list = $('#threads-mgr-list');
+    if (!list) return;
+    try {
+      const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+      const data = await apiJson(`/api/threads${qs}`);
+      const items = Array.isArray(data.threads) ? data.threads : [];
+      if (!query.trim()) {
+        state.threads = items;
+        renderThreadsBar();
+      }
+      if (!items.length) {
+        list.innerHTML = `<div class="empty-inline">${query.trim() ? 'No matching threads.' : 'No synced threads yet.'}</div>`;
+        return;
+      }
+      list.innerHTML = items.map((t) => {
+        const active = t.id === state.activeThreadId;
+        const pinLabel = t.pinned ? '★ Unpin' : '☆ Pin';
+        return `
+          <div class="thread-mgr-card${active ? ' is-active' : ''}${t.pinned ? ' is-pinned' : ''}">
+            <div class="thread-mgr-top">
+              <span class="thread-mgr-title">${t.pinned ? '★ ' : ''}${escapeHtml(t.title || 'Untitled Thread')}</span>
+              <span class="count-pill">${escapeHtml((t.engine || 'hermes').toUpperCase())} · ${Number(t.message_count || 0)}</span>
+            </div>
+            ${t.preview ? `<div class="thread-mgr-sub">${escapeHtml(t.preview)}</div>` : ''}
+            <div class="thread-mgr-actions">
+              <button type="button" class="btn-primary ghost-btn--sm" data-tm-open="${escapeHtml(t.id)}">Open</button>
+              <button type="button" class="ghost-btn ghost-btn--sm" data-tm-pin="${escapeHtml(t.id)}" data-tm-pinned="${t.pinned ? '1' : '0'}">${pinLabel}</button>
+              <button type="button" class="ghost-btn ghost-btn--sm" data-tm-rename="${escapeHtml(t.id)}" data-tm-title="${escapeHtml(t.title || '')}">Rename</button>
+              <button type="button" class="ghost-btn ghost-btn--sm" data-tm-fork="${escapeHtml(t.id)}">Fork</button>
+              <button type="button" class="ghost-btn ghost-btn--sm" data-tm-del="${escapeHtml(t.id)}" aria-label="Delete thread">🗑</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    } catch (err) {
+      list.innerHTML = `<div class="empty-inline">Failed to load threads: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function handleThreadsManagerClick(e) {
+    const openBtn = e.target.closest('[data-tm-open]');
+    if (openBtn) {
+      closeThreadsSheet();
+      await selectThread(openBtn.dataset.tmOpen, false);
+      switchTab('chat');
+      return;
+    }
+    const pinBtn = e.target.closest('[data-tm-pin]');
+    if (pinBtn) {
+      const id = pinBtn.dataset.tmPin;
+      const nextPinned = pinBtn.dataset.tmPinned !== '1';
+      try {
+        await apiJson(`/api/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: { pinned: nextPinned } });
+        haptic('tap');
+        await renderThreadsManager($('#threads-search-input')?.value || '');
+      } catch (err) {
+        toast(`Pin failed: ${err.message}`);
+      }
+      return;
+    }
+    const renBtn = e.target.closest('[data-tm-rename]');
+    if (renBtn) {
+      const id = renBtn.dataset.tmRename;
+      const current = renBtn.dataset.tmTitle || '';
+      const nextTitle = window.prompt('Rename thread:', current);
+      if (nextTitle && nextTitle.trim()) {
+        try {
+          await apiJson(`/api/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: { title: nextTitle.trim() } });
+          haptic('confirm');
+          await renderThreadsManager($('#threads-search-input')?.value || '');
+          toast('Thread renamed');
+        } catch (err) {
+          toast(`Rename failed: ${err.message}`);
+        }
+      }
+      return;
+    }
+    const forkBtn = e.target.closest('[data-tm-fork]');
+    if (forkBtn) {
+      const id = forkBtn.dataset.tmFork;
+      try {
+        const res = await apiJson(`/api/threads/${encodeURIComponent(id)}/fork`, { method: 'POST', body: {} });
+        haptic('confirm');
+        closeThreadsSheet();
+        if (res.thread?.id) {
+          await loadThreads(false);
+          await selectThread(res.thread.id, true);
+          toast(`Forked into "${res.thread.title}"`);
+        }
+      } catch (err) {
+        toast(`Fork failed: ${err.message}`);
+      }
+      return;
+    }
+    const delBtn = e.target.closest('[data-tm-del]');
+    if (delBtn) {
+      const id = delBtn.dataset.tmDel;
+      try {
+        await apiJson(`/api/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (state.activeThreadId === id) setActiveThreadId('');
+        await renderThreadsManager($('#threads-search-input')?.value || '');
+        toast('Thread deleted');
+      } catch (err) {
+        toast(`Delete failed: ${err.message}`);
+      }
     }
   }
 
@@ -4536,6 +5093,16 @@
   }
 
   function handleAndroidBack() {
+    const lightbox = $('#media-lightbox-backdrop');
+    if (lightbox && !lightbox.classList.contains('is-hidden')) {
+      closeMediaLightbox();
+      return true;
+    }
+    const threadsSheet = $('#threads-sheet-backdrop');
+    if (threadsSheet && !threadsSheet.classList.contains('is-hidden')) {
+      closeThreadsSheet();
+      return true;
+    }
     const slash = $('#slash-sheet-backdrop');
     if (slash && !slash.classList.contains('is-hidden')) {
       closeSlashSheet();
@@ -4747,8 +5314,24 @@
     window.__zothNativePrefsUpdated = (prefs) => {
       if (prefs && typeof prefs === 'object') {
         state.nativePrefs = prefs;
+        document.body.classList.toggle('is-android-chrome-hidden', Boolean(prefs.hide_floating_chrome));
         renderNativeShellCard();
       }
+    };
+
+    window.__zothChromeHidden = (hidden) => {
+      document.body.classList.toggle('is-android-chrome-hidden', Boolean(hidden));
+    };
+
+    window.__zothStopActiveRun = () => {
+      stopActiveChat(true);
+      toast('Stopped active run');
+    };
+
+    window.__zothReadLastReply = () => {
+      const lastAsst = [...state.messages].reverse().find((m) => m.role !== 'user' && m.text);
+      if (!lastAsst) return toast('No assistant reply to read yet');
+      speakReplyText(lastAsst.id, lastAsst.text, null);
     };
 
     window.__zothCheckOtaFromNative = () => {
@@ -4789,11 +5372,53 @@
       if (document.visibilityState === 'visible') {
         loadSystemStatus();
         checkAppUpdate(false);
+        recoverOrPollActiveJobs(true);
       }
     });
   }
 
   async function handleChatMessageAction(e) {
+    const imgBtn = e.target.closest('[data-lightbox-src]');
+    if (imgBtn) {
+      openMediaLightbox(imgBtn.dataset.lightboxSrc, imgBtn.dataset.lightboxTitle || 'Image');
+      return;
+    }
+    const editBtn = e.target.closest('[data-msg-edit]');
+    if (editBtn) {
+      const msg = state.messages.find((m) => m.id === editBtn.dataset.msgEdit);
+      if (msg?.text) {
+        const input = $('#chat-input');
+        if (input) {
+          input.value = msg.text;
+          input.style.height = 'auto';
+          input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+          try { localStorage.setItem(CHAT_DRAFT_KEY, msg.text); } catch {}
+          input.focus();
+          haptic('tap');
+          toast('Loaded prompt for editing');
+        }
+      }
+      return;
+    }
+    const retryBtn = e.target.closest('[data-msg-retry]');
+    if (retryBtn) {
+      const idx = state.messages.findIndex((m) => m.id === retryBtn.dataset.msgRetry);
+      if (idx > 0) {
+        let promptText = '';
+        for (let i = idx - 1; i >= 0; i--) {
+          if (state.messages[i].role === 'user' && state.messages[i].text) {
+            promptText = state.messages[i].text;
+            break;
+          }
+        }
+        if (promptText) {
+          haptic('confirm');
+          toast(`Retrying on ${(state.engine || 'agent').toUpperCase()}…`);
+          sendChatMessage(promptText);
+        }
+      }
+      return;
+    }
     const copyBtn = e.target.closest('[data-msg-copy]');
     if (copyBtn) {
       const msg = state.messages.find((m) => m.id === copyBtn.dataset.msgCopy);
@@ -4939,7 +5564,7 @@
   async function draftXPostWithAgy() {
     const inp = $('#x-direct-text');
     const btn = $('#x-direct-ai-draft-btn');
-    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v1.8.0 with native Android voice dictation, Home Screen command widget, Quick Settings tile, and verified 1-tap OTA updates';
+    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v1.9.0 with Android foreground keep-alive streaming, notification Copy/Stop actions, Thread Manager, and native voice + camera';
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Drafting…';
@@ -5104,6 +5729,7 @@
     loadThreads(true);
     loadSystemStatus();
     checkAppUpdate(false);
+    recoverOrPollActiveJobs(true);
     initMobileGestures();
     registerServiceWorker();
   }

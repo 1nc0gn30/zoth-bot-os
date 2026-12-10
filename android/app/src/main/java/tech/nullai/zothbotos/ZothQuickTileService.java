@@ -1,5 +1,6 @@
 package tech.nullai.zothbotos;
 
+import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.os.Build;
@@ -47,6 +48,7 @@ public class ZothQuickTileService extends TileService {
         }
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     @SuppressWarnings("deprecation")
     private void launchLegacy(Intent intent) {
         startActivityAndCollapse(intent);

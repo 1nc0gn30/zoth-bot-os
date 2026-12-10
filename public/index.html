@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.8.0</div>
+          <div class="brand-sub">DECK · v1.9.0</div>
         </div>
       </div>
 
@@ -204,11 +204,13 @@
                   <select class="select-control select-control--sm thread-select" id="thread-select" aria-label="Select synced chat thread">
                     <option value="">New unsaved thread</option>
                   </select>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="thread-manage-btn" title="Search, pin, rename, or fork threads">Manage</button>
                   <button class="ghost-btn ghost-btn--sm" type="button" id="thread-new-btn" title="Start a new synced thread">+ New</button>
                   <button class="ghost-btn ghost-btn--sm thread-delete-btn" type="button" id="thread-delete-btn" aria-label="Delete selected thread" title="Delete selected thread">🗑</button>
                 </div>
               </div>
             </div>
+            <div class="active-jobs-bar is-hidden" id="active-jobs-bar" role="status" aria-live="polite"></div>
             <div class="autobot-notice is-hidden" id="chat-autobot-notice" role="status"></div>
 
             <div class="chat-feed" id="chat-feed" aria-live="polite">
@@ -220,7 +222,7 @@
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
                   <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
                   <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.8.0 with native Android voice dictation, Home Screen widget, Quick Settings tile, and 1-tap OTA updates.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.9.0 with Android foreground keep-alive streaming, lock-screen Copy/Stop actions, Thread Manager, and native voice + camera.">Draft X Thread</button>
                   <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
@@ -943,7 +945,7 @@
                   <span class="eyebrow">IN-APP SELF-UPDATE &amp; ANDROID OTA</span>
                   <h2 class="card-title">Update Zoth Bot OS Directly From App</h2>
                 </div>
-                <span class="status-pill is-ok" id="app-update-pill">v1.8.0</span>
+                <span class="status-pill is-ok" id="app-update-pill">v1.9.0</span>
               </div>
               <div class="update-meta-row" id="app-update-meta">
                 <span>Checking installed shell vs host release…</span>
@@ -963,22 +965,24 @@
               <div class="inline-result is-hidden" id="app-update-result" role="status"></div>
             </section>
 
-            <!-- Android Native Shell Capabilities & Controls (v1.8.0) -->
+            <!-- Android Native Shell Capabilities & Controls (v1.9.0) -->
             <section class="card native-shell-card fleet-card--full" id="native-shell-card" aria-label="Android Native Shell Capabilities">
               <div class="panel-head">
                 <div>
-                  <span class="eyebrow">ANDROID NATIVE SHELL · v1.8.0</span>
+                  <span class="eyebrow">ANDROID NATIVE SHELL · v1.9.0</span>
                   <h2 class="card-title">Mobile Hardware Bridge &amp; Controls</h2>
                 </div>
                 <span class="status-pill" id="native-shell-pill">WEB MODE</span>
               </div>
               <div class="update-meta-row" id="native-shell-meta">
-                <span>Install the Android APK for native voice dictation, photo/video share sheet, Home Screen command widget, Quick Settings tile, and background run alerts.</span>
+                <span>Install the Android APK for native voice dictation, photo/video share sheet, foreground keep-alive streaming, Home Screen command widget, Quick Settings tile, and shade actions.</span>
               </div>
               <div class="native-cap-grid" id="native-cap-grid">
                 <span class="native-cap-chip" data-cap="native_voice">Native Voice</span>
                 <span class="native-cap-chip" data-cap="camera_snap">Camera Snap</span>
                 <span class="native-cap-chip" data-cap="share_media_upload">Media Share Sheet</span>
+                <span class="native-cap-chip" data-cap="foreground_keep_alive">FG Keep-Alive</span>
+                <span class="native-cap-chip" data-cap="notif_actions">Shade Actions</span>
                 <span class="native-cap-chip" data-cap="offline_draft_queue">Offline Queue</span>
                 <span class="native-cap-chip" data-cap="notifications_permitted">Background Alerts</span>
                 <span class="native-cap-chip" data-cap="dynamic_bot_shortcuts">Bot Shortcuts</span>
@@ -1015,7 +1019,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.8.0.apk" download="zoth-bot-os-v1.8.0.apk">Download Android APK v1.8.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.9.0.apk" download="zoth-bot-os-v1.9.0.apk">Download Android APK v1.9.0</a>
                   </div>
                 </div>
               </div>
@@ -1245,12 +1249,20 @@
           <button type="button" class="slash-chip" data-slash-action="open-bolt">⚡ Local Biz 1-Shot Factory</button>
           <button type="button" class="slash-chip" data-slash-action="signal-last">✉ Send Last Reply to Signal</button>
           <button type="button" class="slash-chip" data-slash-action="check-update">⬆ Check / Install Update</button>
+          <button type="button" class="slash-chip" data-slash-action="manage-threads">💬 Manage Synced Threads</button>
           <button type="button" class="slash-chip" data-slash-action="new-thread">+ Start Fresh Thread</button>
           <button type="button" class="slash-chip" data-slash-action="paste-clipboard">📋 Paste Clipboard</button>
           <button type="button" class="slash-chip" data-slash-action="read-last">🔊 Read Last Reply</button>
           <button type="button" class="slash-chip is-hidden" id="slash-camera-snap-chip" data-slash-action="snap-photo">📷 Snap Photo to Chat</button>
           <button type="button" class="slash-chip is-hidden" id="slash-native-settings-chip" data-slash-action="native-settings">⚙ Native Android Settings</button>
         </div>
+      </div>
+      <div class="slash-section" id="slash-snippets-section">
+        <div class="panel-head" style="margin-bottom:6px;">
+          <div class="eyebrow">SAVED PROMPT SNIPPETS</div>
+          <button type="button" class="ghost-btn ghost-btn--sm" id="slash-save-snippet-btn">+ Save Draft</button>
+        </div>
+        <div class="slash-chip-grid" id="slash-snippets-grid"></div>
       </div>
       <div class="slash-section" id="slash-bots-section">
         <div class="eyebrow" style="margin-bottom:6px;">ACTIVE PROJECT BOTS</div>
@@ -1266,6 +1278,41 @@
         <span><kbd>Ctrl+B</kbd> Deck</span>
         <span><kbd>Esc</kbd> Close</span>
       </div>
+    </div>
+  </div>
+
+  <!-- Synced Threads Manager Sheet (Search, Pin, Rename, Fork, Delete) -->
+  <div class="slash-sheet-backdrop is-hidden" id="threads-sheet-backdrop" role="dialog" aria-modal="true" aria-label="Manage Synced Threads">
+    <div class="slash-sheet" id="threads-sheet">
+      <div class="slash-sheet-handle" aria-hidden="true"></div>
+      <div class="panel-head" style="margin-bottom:6px;">
+        <div>
+          <span class="eyebrow">CROSS-DEVICE THREADS</span>
+          <h2 class="card-title">Search, Pin, Rename &amp; Fork</h2>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn-primary ghost-btn--sm" type="button" id="threads-sheet-new">+ New</button>
+          <button class="ghost-btn ghost-btn--sm" type="button" id="threads-sheet-close">Close</button>
+        </div>
+      </div>
+      <input type="search" id="threads-search-input" class="text-input text-input--sm" placeholder="Filter threads by title, model, or message text…" autocomplete="off">
+      <div class="thread-mgr-list" id="threads-mgr-list">
+        <div class="empty-inline">Loading synced threads…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Inline Image Lightbox -->
+  <div class="media-lightbox-backdrop is-hidden" id="media-lightbox-backdrop" role="dialog" aria-modal="true" aria-label="Image Preview">
+    <div class="media-lightbox-card">
+      <div class="media-lightbox-head">
+        <span class="media-lightbox-title" id="media-lightbox-title">Image Preview</span>
+        <div style="display:flex;gap:6px;">
+          <a class="ghost-btn ghost-btn--sm" id="media-lightbox-download" href="#" download>Save</a>
+          <button class="ghost-btn ghost-btn--sm" type="button" id="media-lightbox-close">Close</button>
+        </div>
+      </div>
+      <img class="media-lightbox-img" id="media-lightbox-img" src="" alt="Attached media preview">
     </div>
   </div>
 

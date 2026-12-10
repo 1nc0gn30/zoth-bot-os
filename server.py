@@ -40,8 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.8.0"
-APK_VERSION_CODE = 10
+VERSION = "1.9.0"
+APK_VERSION_CODE = 11
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -443,11 +443,11 @@ def _build_app_version_info() -> dict[str, Any]:
         "git_commit": git_commit,
         "git_subject": git_subject,
         "changelog": [
-            "Native Android Voice Dictation via SpeechRecognizer + RecognizerIntent fallback with live RMS equalizer bar",
-            "Full Android Media Share Sheet (ACTION_SEND / ACTION_SEND_MULTIPLE) + 1-Tap Camera Snap & image thumbnail previews",
-            "Obsidian & Gold Android Home Screen Command Bar Widget (live fleet status) + Quick Settings Shade Tile + Dynamic Project Bot Shortcuts",
-            "Native Settings & Diagnostics Control Center (live /health RTT ping, Tailnet/Local presets, TTS speech rate, Device PIN/Biometric lock, 1-tap Open Tailscale)",
-            "Offline Prompt Draft Queue, WebView Renderer Crash Recovery, Background Agent Completion Alerts, 2-row Mobile Composer, JS-aware Back stack, Safe Pull-to-Refresh, Native Downloads/Clipboard, SHA-256 OTA & Bluetooth Keyboard shortcuts",
+            "Android Foreground Keep-Alive Service (ZothKeepAliveService) + lock-screen Notification Actions (Copy Reply & Stop Run)",
+            "Automatic Background Stream Reconnect & Job Snapshot Rehydration (/api/chat/jobs/<id>) + Live Active Runs Bar across phone & desktop",
+            "Thread Manager (Search, Pin, Rename, Fork), Message Retry/Edit, GFM Tables/Blockquotes/Task Lists, Inline Image Lightbox & Saved Quick Prompts",
+            "Saved Multi-Server Profile Picker, Copy Diagnostics Report, Optional Hide-Floating-Chrome Toggle & Release Keystore Signing Support",
+            "Native Voice + RMS Equalizer, Full Media Share Sheet, 1-Tap Camera Snap, Home Widget, Quick Settings Tile, Dynamic Bot Shortcuts & Upgraded ZothOS CLI",
         ],
         "timestamp": time.time(),
     }
@@ -1834,7 +1834,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         if path == "/api/threads":
             qs = urllib.parse.parse_qs(parsed.query)
             filter_bot = qs.get("bot_id", [""])[0].strip() if qs.get("bot_id") else None
-            threads = thread_store.list_threads(bot_id=filter_bot)
+            filter_q = qs.get("q", [""])[0].strip() if qs.get("q") else None
+            threads = thread_store.list_threads(bot_id=filter_bot, query=filter_q)
             self._send_json({"ok": True, "count": len(threads), "threads": threads})
             return
 
@@ -1853,6 +1854,15 @@ class ZothBotHandler(BaseHTTPRequestHandler):
 
         if path == "/api/chat/jobs":
             self._send_json({"ok": True, "jobs": agent_runner.list_jobs()})
+            return
+
+        if path.startswith("/api/chat/jobs/"):
+            job_id = urllib.parse.unquote(path[len("/api/chat/jobs/"):]).strip("/")
+            snap = agent_runner.get_job_snapshot(job_id)
+            if snap is None:
+                self._send_json({"ok": False, "error": "job_not_found", "job_id": job_id}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"ok": True, "job": snap})
             return
 
         if path.startswith("/api/chat/stream/"):
@@ -1950,6 +1960,21 @@ class ZothBotHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "bad_request", "message": str(exc)}, HTTPStatus.BAD_REQUEST)
             except Exception as exc:
                 self._send_json({"ok": False, "error": "thread_save_failed", "message": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+
+        if path.startswith("/api/threads/") and path.endswith("/fork"):
+            thread_id = urllib.parse.unquote(path[len("/api/threads/"):-len("/fork")]).strip("/")
+            try:
+                body = self._read_json_body()
+            except Exception:
+                body = {}
+            up_to = body.get("up_to_index")
+            up_to_int = int(up_to) if isinstance(up_to, int) else None
+            forked = thread_store.fork_thread(thread_id, title=str(body.get("title") or "") or None, up_to_index=up_to_int)
+            if forked is None:
+                self._send_json({"ok": False, "error": "thread_not_found", "id": thread_id}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"ok": True, "id": forked["id"], "thread": forked}, HTTPStatus.CREATED)
             return
 
         if path == "/api/macros/run":
@@ -2211,6 +2236,27 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             return
 
         self._send_json({"ok": False, "error": "not_found", "path": path}, HTTPStatus.NOT_FOUND)
+
+    def do_PATCH(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        if not self._guard_host():
+            return
+        if not self._check_auth(parsed):
+            return
+        if parsed.path.startswith("/api/threads/"):
+            thread_id = urllib.parse.unquote(parsed.path[len("/api/threads/"):]).strip("/")
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            updated = thread_store.patch_thread(thread_id, body)
+            if updated is None:
+                self._send_json({"ok": False, "error": "thread_not_found", "id": thread_id}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"ok": True, "id": updated["id"], "thread": updated})
+            return
+        self._send_json({"ok": False, "error": "not_found", "path": parsed.path}, HTTPStatus.NOT_FOUND)
 
     def do_DELETE(self) -> None:
         parsed = urllib.parse.urlparse(self.path)

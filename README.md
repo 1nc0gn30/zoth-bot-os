@@ -7,20 +7,21 @@ Mobile-first PWA and desktop Command Deck for **Hermes**, **Antigravity (AGY)**,
 - **Systemd User Unit:** `~/.config/systemd/user/zoth-bot-os.service`
 - **CLI Wrapper:** `~/.local/bin/zoth-bot-os`
 
-## What It Does (v1.8.0)
+## What It Does (v1.9.0)
 
-1. **01 · Chat (`Hermes` / `AGY` / `Cove`)**: Unified multi-engine command deck with dynamic model discovery (`/api/models`), AGY reasoning effort controls, real-time SSE streaming, cross-device synced threads (`/api/threads`), **Project Bot context switcher**, **Auto-Bot** routing/creation, collapsible mobile Deck drawer, and Slash Command Palette (`/` or `Ctrl+K`).
-2. **02 · Project Bots & Tagged Memories (`bot_registry.py`)**: Automatically scores conversations for project-worthiness (workspace repos, domains, client/brand focus) to auto-spawn dedicated Project Bots, injects `bot:<slug>` pinned/matched memories + Chronicle Vault continuity into prompts, and auto-tags completed turns back to that bot. Includes a 1-tap `Scan ~/NullAITech` workspace promoter.
+1. **01 · Chat (`Hermes` / `AGY` / `Cove`)**: Unified multi-engine command deck with dynamic model discovery (`/api/models`), AGY reasoning effort controls, real-time SSE streaming with **automatic background stream reconnect & job snapshot recovery** (`/api/chat/jobs/<id>`), Live Active Host Runs bar, GFM Markdown (tables, blockquotes, task lists, code blocks), inline image lightbox, **Retry / Edit** message controls, **Synced Thread Manager** (search, pin, rename, fork), **Project Bot switcher**, Saved Prompt Snippets, and Slash Command Palette (`/` or `Ctrl+K`).
+2. **02 · Project Bots & Tagged Memories (`bot_registry.py`)**: Automatically scores conversations for project-worthiness (workspace repos, domains, client/brand focus) to auto-spawn dedicated Project Bots, injects `bot:<slug>` pinned/matched memories + Chronicle Vault continuity into prompts, and auto-tags completed turns back to that bot. Includes a 1-tap `Scan ~/NullAITech` workspace promoter and 1-tap `Chat →` cards.
 3. **03 · Zoth Bolt (`bolt_bridge.py` -> real `bolt.diy` :5173)**: Direct bridge to the real `bolt.diy` workbench plus a **One-Shot Local Business Netlify Site Factory** (company name, tagline, primary/accent colors, industry, NAP, services -> 9-file production site with Schema.org `@graph`, live `/bolt-preview/<slug>/`, 1-click Netlify deploy, and auto-created Project Bot).
-4. **04 · Convos (Chronicle Vault)**: Live proxy to Chronicle Vault (`:8161`) for searching Hermes + AGY transcripts, resolving open continuity items, and resuming threads in Chat.
+4. **04 · Convos (Chronicle Vault)**: Live proxy to Chronicle Vault (`:8161`) for searching Hermes + AGY transcripts, resolving open continuity items or sending them straight to Chat via `Ask Agent`, and resuming threads.
 5. **05 · Social (Teach-by-Recording Studio)**: Persistent Chrome profiles for Instagram, YouTube, and X, Direct X API dry-run/live publisher, step editor, and scheduled post queue.
 6. **06 · Cove (Netlify Cove Agent)**: Live Netlify site inventory, local Cove Knowledge Base full-text search, live site ping, and one-click `Ask Cove` context injection into Chat.
-7. **07 · System, Phone Pairing & Android Native App (`v1.8.0`, `versionCode 10`)**: 10-service daemon fleet probes, host CPU/RAM/NVMe/GPU telemetry, 6 Quick Macros, `zoth-comfy` foundry, Signal quick notify, Tailscale QR, SHA-256 verified 1-tap OTA self-updater, and the **Zoth Bot OS Android APK (`dist/zoth-bot-os-v1.8.0.apk`)** featuring:
+7. **07 · System, Phone Pairing & Android Native App (`v1.9.0`, `versionCode 11`)**: 10-service daemon fleet probes, host CPU/RAM/NVMe/GPU telemetry, 6 Quick Macros, `zoth-comfy` foundry, Signal quick notify, Tailscale QR, SHA-256 verified 1-tap OTA self-updater, and the **Zoth Bot OS Android APK (`dist/zoth-bot-os-v1.9.0.apk`)** featuring:
+   - **Foreground Keep-Alive Service & Lock-Screen Shade Actions** (`ZothKeepAliveService` + `ZothActionReceiver`): keeps streams alive when switching apps or locking your phone, with direct notification actions for **Copy Reply**, **Read Aloud**, and **Stop Run**.
    - **Native Android Voice Dictation** (`VoiceController` via `SpeechRecognizer` + `RecognizerIntent` fallback) with live interim text and hardware RMS equalizer bars inside WebView.
-   - **Full Android Media Share Sheet & 1-Tap Camera Snap** (`ShareMediaUploader`) for sharing screenshots, photos, videos, audio, and PDFs (or snapping a live camera photo) directly into Chat with image thumbnail previews.
+   - **Full Android Media Share Sheet & 1-Tap Camera Snap** (`ShareMediaUploader`) for sharing screenshots, photos, videos, audio, and PDFs (or snapping a live camera photo) directly into Chat with clickable image thumbnails & lightbox.
    - **Home Screen Command Bar Widget (`4x1`, live fleet status)** + **Quick Settings Shade Tile** + **Static & Dynamic Project Bot App Shortcuts**.
    - **Offline Prompt Draft Queue & WebView Crash Recovery**: queue prompts while offline (auto-loads on reconnect), persist unsent composer drafts, and recover cleanly from low-memory WebView renderer eviction.
-   - **Native Settings & Diagnostics Control Center**: live `/health` RTT ping, Tailnet/Local presets, TTS speech-rate slider (`0.6x–2.0x`), Haptics, Keep-Screen-On, Pull-to-Refresh, Background Completion Alerts, Device PIN/Biometric Lock, and 1-tap **Open Tailscale**.
+   - **Native Settings & Diagnostics Control Center**: saved multi-server profile chips, live `/health` RTT ping, Copy Diagnostics report, TTS speech-rate slider (`0.6x–2.0x`), Haptics, Keep-Screen-On, Pull-to-Refresh, Background Alerts, Device PIN/Biometric Lock, optional Hide-Floating-Chrome mode, and 1-tap **Open Tailscale**.
    - **Flagship 2-Row Mobile Composer**, **JS-Aware Android Back Navigation**, **Theme-Aware Floating Controls** (Obsidian Dark + Ivory Light), **Native Downloads (`Downloads/ZothBotOS/`)**, **Native Clipboard**, and **Bluetooth / Hardware Keyboard Shortcuts** (`Ctrl+K`, `Ctrl+1..7`, `Ctrl+Shift+M`, `Ctrl+Shift+E`, `Ctrl+B`, `Ctrl+N`, `Esc`).
 
 ## Phone Install (iOS / Android PWA)
@@ -51,8 +52,12 @@ tailscale serve status
 
 # CLI wrapper
 zoth-bot-os status
+zoth-bot-os version
 zoth-bot-os models
+zoth-bot-os threads
+zoth-bot-os jobs
 zoth-bot-os system
+zoth-bot-os rebuild-apk
 zoth-bot-os url
 ```
 

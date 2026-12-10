@@ -33,6 +33,7 @@ public final class AppPreferences {
     public static final String KEY_BG_NOTIFICATIONS = "bg_notifications_enabled";
     public static final String KEY_PULL_TO_REFRESH = "pull_to_refresh_enabled";
     public static final String KEY_APP_LOCK = "app_lock_enabled";
+    public static final String KEY_HIDE_FLOATING_CHROME = "hide_floating_chrome";
     public static final String KEY_LAST_ERROR = "last_error_summary";
     public static final String KEY_LAST_CONNECTED_MS = "last_connected_ms";
     public static final String KEY_OFFLINE_DRAFTS = "offline_draft_queue_json";
@@ -135,6 +136,14 @@ public final class AppPreferences {
         prefs.edit().putBoolean(KEY_APP_LOCK, enabled).apply();
     }
 
+    public boolean isHideFloatingChromeEnabled() {
+        return prefs.getBoolean(KEY_HIDE_FLOATING_CHROME, false);
+    }
+
+    public void setHideFloatingChromeEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_HIDE_FLOATING_CHROME, enabled).apply();
+    }
+
     @NonNull
     public String getLastError() {
         String s = prefs.getString(KEY_LAST_ERROR, "");
@@ -158,7 +167,7 @@ public final class AppPreferences {
 
     @NonNull
     public String getWidgetStatusLine() {
-        return formatWidgetStatus(prefs.getString(KEY_WIDGET_STATUS, "v1.8.0 · READY"));
+        return formatWidgetStatus(prefs.getString(KEY_WIDGET_STATUS, "v1.9.0 · READY"));
     }
 
     public void setWidgetStatusLine(@Nullable String status) {
@@ -278,6 +287,9 @@ public final class AppPreferences {
             case KEY_APP_LOCK:
                 setAppLockEnabled(boolVal);
                 return true;
+            case KEY_HIDE_FLOATING_CHROME:
+                setHideFloatingChromeEnabled(boolVal);
+                return true;
             case KEY_TTS_RATE:
                 try {
                     if (value != null) {
@@ -305,6 +317,7 @@ public final class AppPreferences {
             obj.put(KEY_BG_NOTIFICATIONS, isBgNotificationsEnabled());
             obj.put(KEY_PULL_TO_REFRESH, isPullToRefreshEnabled());
             obj.put(KEY_APP_LOCK, isAppLockEnabled());
+            obj.put(KEY_HIDE_FLOATING_CHROME, isHideFloatingChromeEnabled());
             obj.put(KEY_LAST_CONNECTED_MS, getLastConnectedMs());
             obj.put(KEY_LAST_ERROR, getLastError());
         } catch (JSONException ignored) {
@@ -429,12 +442,36 @@ public final class AppPreferences {
 
     @NonNull
     public static String formatWidgetStatus(@Nullable String raw) {
-        if (raw == null) return "v1.8.0 · READY";
+        if (raw == null) return "v1.9.0 · READY";
         String clean = raw.trim().replaceAll("\\s+", " ");
-        if (clean.isEmpty()) return "v1.8.0 · READY";
+        if (clean.isEmpty()) return "v1.9.0 · READY";
         if (clean.length() > 26) {
             clean = clean.substring(0, 25) + "…";
         }
         return clean.toUpperCase(Locale.US);
+    }
+
+    @NonNull
+    public static String formatDiagnosticsReport(
+            @NonNull String appVersion,
+            int versionCode,
+            @NonNull String androidRelease,
+            int sdkInt,
+            @NonNull String webViewVersion,
+            @NonNull String serverUrl,
+            boolean vpnActive,
+            @NonNull String transport,
+            @Nullable String lastError) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Zoth Bot OS Android Diagnostics\n");
+        sb.append("App: v").append(appVersion).append(" (code ").append(versionCode).append(")\n");
+        sb.append("Android: ").append(androidRelease).append(" (API ").append(sdkInt).append(")\n");
+        sb.append("WebView: ").append(webViewVersion).append("\n");
+        sb.append("Server: ").append(normalizeServerUrl(serverUrl)).append("\n");
+        sb.append("Network: ").append(transport).append(" · Tailscale VPN: ").append(vpnActive ? "ACTIVE" : "OFF");
+        if (lastError != null && !lastError.trim().isEmpty()) {
+            sb.append("\nLast Error: ").append(lastError.trim());
+        }
+        return sb.toString();
     }
 }

@@ -10,9 +10,22 @@ android {
         applicationId "tech.nullai.zothbotos"
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName "1.8.0"
+        versionCode 11
+        versionName "1.9.0"
         resConfigs "en"
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("ZOTH_KEYSTORE_PATH") ?: "${System.getProperty('user.home')}/.android/zoth-release.keystore"
+            def ksFile = file(ksPath)
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword System.getenv("ZOTH_KEYSTORE_PASSWORD") ?: ""
+                keyAlias System.getenv("ZOTH_KEY_ALIAS") ?: "zoth"
+                keyPassword System.getenv("ZOTH_KEY_PASSWORD") ?: ""
+            }
+        }
     }
 
     buildTypes {
@@ -23,6 +36,11 @@ android {
             minifyEnabled false
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
         }
     }
 

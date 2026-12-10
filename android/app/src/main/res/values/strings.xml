@@ -17,12 +17,14 @@
     <string name="action_open_tailscale_short">Tailscale</string>
     <string name="action_clear_cache">Clear Cache</string>
     <string name="action_check_ota">Check OTA</string>
+    <string name="action_copy_diag">Copy Diag</string>
     <string name="pref_haptics">Haptic Feedback</string>
     <string name="pref_keep_screen">Keep Screen On While Streaming</string>
     <string name="pref_bg_alerts">Background Agent Alerts</string>
     <string name="pref_auto_read">Auto-Read Replies Aloud (TTS)</string>
     <string name="pref_pull_refresh">Pull-to-Refresh on Overview Tabs</string>
     <string name="pref_app_lock">Require Device PIN / Biometric Lock</string>
+    <string name="pref_hide_chrome">Hide Floating Top-Right Buttons</string>
     <string name="pref_tts_speed">Read-Aloud Speech Rate</string>
     <string name="vpn_checking">Checking network &amp; Tailscale VPN…</string>
     <string name="offline_title">Connection Interrupted</string>

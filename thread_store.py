@@ -80,6 +80,10 @@ def _normalize_messages(raw_messages: Any) -> list[dict[str, Any]]:
             "attachments": item.get("attachments", []) if isinstance(item.get("attachments"), list) else [],
             "streaming": False,
         }
+        if isinstance(item.get("usage"), dict) and item["usage"]:
+            entry["usage"] = item["usage"]
+        if item.get("duration_sec") is not None:
+            entry["duration_sec"] = item["duration_sec"]
         normalized.append(entry)
     return normalized
 
@@ -123,26 +127,50 @@ def _save_store_unlocked(threads: dict[str, dict[str, Any]]) -> None:
 
 def _summarize_thread(thread: dict[str, Any]) -> dict[str, Any]:
     msgs = thread.get("messages") if isinstance(thread.get("messages"), list) else []
+    preview = ""
+    for m in reversed(msgs):
+        if isinstance(m, dict):
+            txt = " ".join(str(m.get("text") or "").strip().split())
+            if txt:
+                preview = (txt[:110] + "…") if len(txt) > 110 else txt
+                break
     return {
         "id": str(thread.get("id") or ""),
         "title": str(thread.get("title") or "Untitled Thread"),
         "engine": str(thread.get("engine") or "hermes"),
         "model": str(thread.get("model") or ""),
         "bot_id": str(thread.get("bot_id") or ""),
+        "pinned": bool(thread.get("pinned", False)),
+        "preview": preview,
         "updated_at": str(thread.get("updated_at") or ""),
         "created_at": str(thread.get("created_at") or ""),
         "message_count": len(msgs),
     }
 
 
-def list_threads(bot_id: str | None = None) -> list[dict[str, Any]]:
-    """Return metadata summaries of all saved threads, most recently updated first."""
+def list_threads(bot_id: str | None = None, query: str | None = None) -> list[dict[str, Any]]:
+    """Return metadata summaries of all saved threads (pinned first, then newest updated)."""
+    q = (query or "").strip().lower()
     with _LOCK:
-        store = _load_unlocked_threads = _load_store_unlocked()
-        summaries = [_summarize_thread(t) for t in store.values()]
-    if bot_id is not None and bot_id != "":
-        summaries = [s for s in summaries if s.get("bot_id") == bot_id]
-    summaries.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+        store = _load_store_unlocked()
+        summaries: list[dict[str, Any]] = []
+        for thread in store.values():
+            if bot_id is not None and bot_id != "" and str(thread.get("bot_id") or "") != bot_id:
+                continue
+            if q:
+                haystack_parts = [
+                    str(thread.get("title") or ""),
+                    str(thread.get("engine") or ""),
+                    str(thread.get("model") or ""),
+                    str(thread.get("bot_id") or ""),
+                ]
+                for m in (thread.get("messages") or [])[-20:]:
+                    if isinstance(m, dict):
+                        haystack_parts.append(str(m.get("text") or ""))
+                if q not in " ".join(haystack_parts).lower():
+                    continue
+            summaries.append(_summarize_thread(thread))
+    summaries.sort(key=lambda item: (1 if item.get("pinned") else 0, item.get("updated_at") or ""), reverse=True)
     return summaries
 
 
@@ -163,6 +191,7 @@ def get_thread(thread_id: str) -> dict[str, Any] | None:
             "engine": str(found.get("engine") or "hermes"),
             "model": str(found.get("model") or ""),
             "bot_id": str(found.get("bot_id") or ""),
+            "pinned": bool(found.get("pinned", False)),
             "created_at": str(found.get("created_at") or ""),
             "updated_at": str(found.get("updated_at") or ""),
             "message_count": len(msgs),
@@ -204,6 +233,11 @@ def upsert_thread(payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
             raw_title = str(existing.get("title") or "").strip()
         title = _derive_title(raw_title, messages)
 
+        pinned = bool(
+            payload.get("pinned")
+            if "pinned" in payload and payload.get("pinned") is not None
+            else (existing.get("pinned", False) if existing else False)
+        )
         created_at = str(existing.get("created_at") or now) if existing else now
         record: dict[str, Any] = {
             "id": thread_id,
@@ -211,6 +245,7 @@ def upsert_thread(payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
             "engine": engine,
             "model": model,
             "bot_id": bot_id,
+            "pinned": pinned,
             "created_at": created_at,
             "updated_at": now,
             "message_count": len(messages),
@@ -220,6 +255,65 @@ def upsert_thread(payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
         _save_store_unlocked(store)
 
     return created, record
+
+
+def patch_thread(thread_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Update thread metadata (title, pinned, bot_id) without overwriting messages."""
+    key = (thread_id or "").strip()
+    if not key or not isinstance(payload, dict):
+        return None
+    with _LOCK:
+        store = _load_store_unlocked()
+        existing = store.get(key)
+        if existing is None:
+            return None
+        if "title" in payload and payload.get("title") is not None:
+            new_title = " ".join(str(payload.get("title") or "").strip().split())
+            if new_title:
+                existing["title"] = new_title[:80]
+        if "pinned" in payload and payload.get("pinned") is not None:
+            existing["pinned"] = bool(payload.get("pinned"))
+        if "bot_id" in payload and payload.get("bot_id") is not None:
+            existing["bot_id"] = str(payload.get("bot_id") or "").strip()
+        existing["updated_at"] = _now_iso()
+        store[key] = existing
+        _save_store_unlocked(store)
+        return dict(existing)
+
+
+def fork_thread(thread_id: str, title: str | None = None, up_to_index: int | None = None) -> dict[str, Any] | None:
+    """Clone an existing thread (optionally truncated to up_to_index inclusive) into a new branch."""
+    key = (thread_id or "").strip()
+    if not key:
+        return None
+    with _LOCK:
+        store = _load_store_unlocked()
+        src = store.get(key)
+        if src is None:
+            return None
+        src_msgs = list(src.get("messages") or [])
+        if up_to_index is not None and 0 <= up_to_index < len(src_msgs):
+            src_msgs = src_msgs[: up_to_index + 1]
+        now = _now_iso()
+        new_id = f"thr_{uuid.uuid4().hex[:10]}"
+        base_title = str(src.get("title") or "Untitled Thread")
+        fork_title = (title or "").strip()[:80] or f"{base_title[:66]} (Fork)"
+        record: dict[str, Any] = {
+            "id": new_id,
+            "title": fork_title,
+            "engine": str(src.get("engine") or "hermes"),
+            "model": str(src.get("model") or ""),
+            "bot_id": str(src.get("bot_id") or ""),
+            "pinned": False,
+            "forked_from": key,
+            "created_at": now,
+            "updated_at": now,
+            "message_count": len(src_msgs),
+            "messages": src_msgs,
+        }
+        store[new_id] = record
+        _save_store_unlocked(store)
+        return record
 
 
 def delete_thread(thread_id: str) -> bool:
