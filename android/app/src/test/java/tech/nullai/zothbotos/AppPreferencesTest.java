@@ -73,11 +73,26 @@ public class AppPreferencesTest {
 
     @Test
     public void formatWidgetStatus_uppercasesAndTruncatesCleanly() {
-        assertEquals("v1.9.0 · READY", AppPreferences.formatWidgetStatus(""));
+        assertEquals("v2.0.0 · READY", AppPreferences.formatWidgetStatus(""));
         assertEquals("10/10 DAEMONS LIVE", AppPreferences.formatWidgetStatus("  10/10   daemons live  "));
         String longStatus = AppPreferences.formatWidgetStatus("This is an extraordinarily long status string for a small widget");
         assertTrue(longStatus.length() <= 26);
         assertTrue(longStatus.endsWith("…"));
+    }
+
+    @Test
+    public void normalizeTextZoom_clampsAndStepsByFive() {
+        assertEquals(85, AppPreferences.normalizeTextZoom(40));
+        assertEquals(100, AppPreferences.normalizeTextZoom(100));
+        assertEquals(115, AppPreferences.normalizeTextZoom(114));
+        assertEquals(130, AppPreferences.normalizeTextZoom(180));
+    }
+
+    @Test
+    public void formatProcessTextPrompt_quotesSelectedPassageSafely() {
+        assertEquals("", AppPreferences.formatProcessTextPrompt("   "));
+        String q = AppPreferences.formatProcessTextPrompt("Line one\nLine two");
+        assertTrue(q.startsWith("Analyze or help with this selected text:\n\n> Line one\n> Line two"));
     }
 
     @Test

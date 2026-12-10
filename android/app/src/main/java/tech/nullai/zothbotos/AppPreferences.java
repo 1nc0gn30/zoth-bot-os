@@ -34,6 +34,7 @@ public final class AppPreferences {
     public static final String KEY_PULL_TO_REFRESH = "pull_to_refresh_enabled";
     public static final String KEY_APP_LOCK = "app_lock_enabled";
     public static final String KEY_HIDE_FLOATING_CHROME = "hide_floating_chrome";
+    public static final String KEY_TEXT_ZOOM = "text_zoom_pct";
     public static final String KEY_LAST_ERROR = "last_error_summary";
     public static final String KEY_LAST_CONNECTED_MS = "last_connected_ms";
     public static final String KEY_OFFLINE_DRAFTS = "offline_draft_queue_json";
@@ -144,6 +145,14 @@ public final class AppPreferences {
         prefs.edit().putBoolean(KEY_HIDE_FLOATING_CHROME, enabled).apply();
     }
 
+    public int getTextZoom() {
+        return normalizeTextZoom(prefs.getInt(KEY_TEXT_ZOOM, 100));
+    }
+
+    public void setTextZoom(int percent) {
+        prefs.edit().putInt(KEY_TEXT_ZOOM, normalizeTextZoom(percent)).apply();
+    }
+
     @NonNull
     public String getLastError() {
         String s = prefs.getString(KEY_LAST_ERROR, "");
@@ -167,7 +176,7 @@ public final class AppPreferences {
 
     @NonNull
     public String getWidgetStatusLine() {
-        return formatWidgetStatus(prefs.getString(KEY_WIDGET_STATUS, "v1.9.0 · READY"));
+        return formatWidgetStatus(prefs.getString(KEY_WIDGET_STATUS, "v2.0.0 · READY"));
     }
 
     public void setWidgetStatusLine(@Nullable String status) {
@@ -290,6 +299,15 @@ public final class AppPreferences {
             case KEY_HIDE_FLOATING_CHROME:
                 setHideFloatingChromeEnabled(boolVal);
                 return true;
+            case KEY_TEXT_ZOOM:
+                try {
+                    if (value != null) {
+                        setTextZoom(Integer.parseInt(value));
+                        return true;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+                return false;
             case KEY_TTS_RATE:
                 try {
                     if (value != null) {
@@ -318,6 +336,7 @@ public final class AppPreferences {
             obj.put(KEY_PULL_TO_REFRESH, isPullToRefreshEnabled());
             obj.put(KEY_APP_LOCK, isAppLockEnabled());
             obj.put(KEY_HIDE_FLOATING_CHROME, isHideFloatingChromeEnabled());
+            obj.put(KEY_TEXT_ZOOM, getTextZoom());
             obj.put(KEY_LAST_CONNECTED_MS, getLastConnectedMs());
             obj.put(KEY_LAST_ERROR, getLastError());
         } catch (JSONException ignored) {
@@ -442,13 +461,30 @@ public final class AppPreferences {
 
     @NonNull
     public static String formatWidgetStatus(@Nullable String raw) {
-        if (raw == null) return "v1.9.0 · READY";
+        if (raw == null) return "v2.0.0 · READY";
         String clean = raw.trim().replaceAll("\\s+", " ");
-        if (clean.isEmpty()) return "v1.9.0 · READY";
+        if (clean.isEmpty()) return "v2.0.0 · READY";
         if (clean.length() > 26) {
             clean = clean.substring(0, 25) + "…";
         }
         return clean.toUpperCase(Locale.US);
+    }
+
+    public static int normalizeTextZoom(int pct) {
+        int clamped = Math.max(85, Math.min(130, pct));
+        return Math.round(clamped / 5f) * 5;
+    }
+
+    @NonNull
+    public static String formatProcessTextPrompt(@Nullable String selectedText) {
+        if (selectedText == null) return "";
+        String clean = selectedText.trim();
+        if (clean.isEmpty()) return "";
+        if (clean.length() > 2400) {
+            clean = clean.substring(0, 2397) + "…";
+        }
+        String quoted = clean.replace("\r\n", "\n").replace("\n", "\n> ");
+        return "Analyze or help with this selected text:\n\n> " + quoted;
     }
 
     @NonNull

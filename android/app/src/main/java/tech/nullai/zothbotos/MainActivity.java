@@ -16,6 +16,9 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -92,8 +95,8 @@ public class MainActivity extends AppCompatActivity {
 
     public static final String ACTION_SHORTCUT = "tech.nullai.zothbotos.SHORTCUT";
 
-    private static final String APP_VERSION_NAME = "1.9.0";
-    private static final int APP_VERSION_CODE = 11;
+    private static final String APP_VERSION_NAME = "2.0.0";
+    private static final int APP_VERSION_CODE = 12;
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final String TAILSCALE_PACKAGE = "com.tailscale.ipn";
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
@@ -147,6 +150,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean ttsReady = false;
     private String pendingTtsText = null;
     private String pendingTtsUtteranceId = "zoth_reply";
+    private AudioManager audioManager;
+    private AudioFocusRequest ttsAudioFocusRequest;
 
     private String pendingSharePayloadJson = null;
     private int offlineRetryAttempt = 0;
@@ -387,6 +392,7 @@ public class MainActivity extends AppCompatActivity {
         appPrefs = new AppPreferences(this);
         notificationHelper = new NotificationHelper(this);
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
         voiceController = new VoiceController(this, new VoiceController.Callback() {
             @Override
@@ -549,6 +555,29 @@ public class MainActivity extends AppCompatActivity {
             }
             loadUrlWithAuth(b.build().toString());
             return;
+        }
+
+        if (Intent.ACTION_PROCESS_TEXT.equals(action)) {
+            CharSequence selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
+            String prompt = AppPreferences.formatProcessTextPrompt(selected != null ? selected.toString() : "");
+            if (!prompt.isEmpty()) {
+                if (!isColdLaunch && pageLoadedSuccessfully && webView != null) {
+                    try {
+                        JSONObject payload = new JSONObject();
+                        payload.put("title", "");
+                        payload.put("text", prompt);
+                        payload.put("files", new org.json.JSONArray());
+                        deliverSharePayloadToWeb(payload.toString());
+                        return;
+                    } catch (Exception ignored) {
+                    }
+                }
+                Uri.Builder b = Uri.parse(appPrefs.getServerUrl()).buildUpon()
+                        .appendQueryParameter("share_text", prompt)
+                        .appendQueryParameter("tab", "chat");
+                loadUrlWithAuth(b.build().toString());
+                return;
+            }
         }
 
         if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
@@ -1018,6 +1047,37 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void requestTtsAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (ttsAudioFocusRequest == null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                ttsAudioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(false)
+                        .setOnAudioFocusChangeListener(change -> {
+                            if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                                stopSpeakingNative();
+                            }
+                        })
+                        .build();
+            }
+            audioManager.requestAudioFocus(ttsAudioFocusRequest);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void abandonTtsAudioFocus() {
+        if (audioManager == null || ttsAudioFocusRequest == null) return;
+        try {
+            audioManager.abandonAudioFocusRequest(ttsAudioFocusRequest);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void speakTextNative(@Nullable String text, @Nullable String utteranceId) {
         if (TextUtils.isEmpty(text)) {
             return;
@@ -1043,17 +1103,20 @@ public class MainActivity extends AppCompatActivity {
 
                         @Override
                         public void onDone(String id) {
+                            abandonTtsAudioFocus();
                             emitTtsState(false, id);
                         }
 
                         @Override
                         @Deprecated
                         public void onError(String id) {
+                            abandonTtsAudioFocus();
                             emitTtsState(false, id);
                         }
 
                         @Override
                         public void onError(String id, int errorCode) {
+                            abandonTtsAudioFocus();
                             emitTtsState(false, id);
                         }
                     });
@@ -1062,13 +1125,16 @@ public class MainActivity extends AppCompatActivity {
                         String toSpeak = pendingTtsText;
                         String toId = pendingTtsUtteranceId;
                         pendingTtsText = null;
+                        requestTtsAudioFocus();
                         ttsEngine.speak(toSpeak, TextToSpeech.QUEUE_FLUSH, null, toId);
                     }
                 } else {
+                    abandonTtsAudioFocus();
                     emitTtsState(false, resolvedId);
                 }
             });
         } else if (ttsReady) {
+            requestTtsAudioFocus();
             ttsEngine.setSpeechRate(appPrefs.getTtsRate());
             ttsEngine.speak(trimmed, TextToSpeech.QUEUE_FLUSH, null, resolvedId);
         } else {
@@ -1079,6 +1145,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void stopSpeakingNative() {
         pendingTtsText = null;
+        abandonTtsAudioFocus();
         if (ttsEngine != null) {
             try {
                 ttsEngine.stop();
@@ -1123,6 +1190,7 @@ public class MainActivity extends AppCompatActivity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setTextZoom(appPrefs.getTextZoom());
         settings.setUserAgentString(settings.getUserAgentString() + USER_AGENT_SUFFIX);
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -1717,6 +1785,8 @@ public class MainActivity extends AppCompatActivity {
         SwitchCompat switchHideChrome = view.findViewById(R.id.switchHideChrome);
         TextView labelTtsRate = view.findViewById(R.id.labelTtsRate);
         SeekBar seekTtsRate = view.findViewById(R.id.seekTtsRate);
+        TextView labelTextZoom = view.findViewById(R.id.labelTextZoom);
+        SeekBar seekTextZoom = view.findViewById(R.id.seekTextZoom);
         Button btnClearCache = view.findViewById(R.id.btnClearCache);
         Button btnCheckOta = view.findViewById(R.id.btnCheckOta);
         Button btnCopyDiag = view.findViewById(R.id.btnCopyDiag);
@@ -1790,6 +1860,27 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        int currentZoom = appPrefs.getTextZoom();
+        int initialZoomProgress = Math.max(0, Math.min(9, (currentZoom - 85) / 5));
+        if (seekTextZoom != null && labelTextZoom != null) {
+            seekTextZoom.setProgress(initialZoomProgress);
+            labelTextZoom.setText(String.format(Locale.US, "%d%%", 85 + initialZoomProgress * 5));
+            seekTextZoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    labelTextZoom.setText(String.format(Locale.US, "%d%%", 85 + progress * 5));
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                }
+            });
+        }
+
         btnPresetTailnet.setOnClickListener(v -> inputUrl.setText(AppPreferences.DEFAULT_SERVER_URL));
         btnPresetLocal.setOnClickListener(v -> inputUrl.setText(AppPreferences.LOCAL_ADB_URL));
         btnPasteToken.setOnClickListener(v -> {
@@ -1849,6 +1940,13 @@ public class MainActivity extends AppCompatActivity {
                         applyFloatingChromeVisibility();
                     }
                     appPrefs.setTtsRate(0.6f + seekTtsRate.getProgress() * 0.1f);
+                    if (seekTextZoom != null) {
+                        int zoomPct = 85 + seekTextZoom.getProgress() * 5;
+                        appPrefs.setTextZoom(zoomPct);
+                        if (webView != null) {
+                            webView.getSettings().setTextZoom(zoomPct);
+                        }
+                    }
 
                     if (!newUrl.equals(previousUrl) || !newToken.equals(previousToken)
                             || offlineOverlay.getVisibility() == View.VISIBLE) {
@@ -2099,7 +2197,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN && webView != null) {
+            try {
+                webView.clearCache(false);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        abandonTtsAudioFocus();
         unregisterNetworkCallback();
         cancelOfflineCountdown();
         if (voiceController != null) {
@@ -2518,6 +2628,10 @@ public class MainActivity extends AppCompatActivity {
                 obj.put("dynamic_bot_shortcuts", true);
                 obj.put("foreground_keep_alive", true);
                 obj.put("notif_actions", true);
+                obj.put("process_text", true);
+                obj.put("audio_focus", true);
+                obj.put("text_zoom", true);
+                obj.put("hands_free_voice", voiceController != null && voiceController.isNativeVoiceAvailable());
                 obj.put("home_widget", true);
                 obj.put("quick_tile", true);
                 obj.put("keyboard_shortcuts", true);

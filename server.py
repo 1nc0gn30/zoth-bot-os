@@ -40,8 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.9.0"
-APK_VERSION_CODE = 11
+VERSION = "2.0.0"
+APK_VERSION_CODE = 12
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -443,11 +443,11 @@ def _build_app_version_info() -> dict[str, Any]:
         "git_commit": git_commit,
         "git_subject": git_subject,
         "changelog": [
-            "Android Foreground Keep-Alive Service (ZothKeepAliveService) + lock-screen Notification Actions (Copy Reply & Stop Run)",
-            "Automatic Background Stream Reconnect & Job Snapshot Rehydration (/api/chat/jobs/<id>) + Live Active Runs Bar across phone & desktop",
-            "Thread Manager (Search, Pin, Rename, Fork), Message Retry/Edit, GFM Tables/Blockquotes/Task Lists, Inline Image Lightbox & Saved Quick Prompts",
-            "Saved Multi-Server Profile Picker, Copy Diagnostics Report, Optional Hide-Floating-Chrome Toggle & Release Keystore Signing Support",
-            "Native Voice + RMS Equalizer, Full Media Share Sheet, 1-Tap Camera Snap, Home Widget, Quick Settings Tile, Dynamic Bot Shortcuts & Upgraded ZothOS CLI",
+            "Hands-Free Voice Conversation Loop HUD (Speak -> Auto-Send -> Native TTS with AudioFocus ducking -> Auto-Listen)",
+            "System-wide Android 'Ask Zoth Bot' text selection menu (ACTION_PROCESS_TEXT) from Chrome, Signal, Gmail, PDFs, or any app",
+            "Sandboxed HTML/SVG Interactive Code Artifact Preview + 1-tap Save Code File inside Chat bubbles",
+            "In-Chat Message Search (Ctrl+F), Live Host Daemon Log Viewer (/api/system/logs) with 1-tap Diagnose-with-Agent & Android Native Text Zoom (85%-130%)",
+            "Foreground Keep-Alive Service, Lock-Screen Copy/Stop Shade Actions, Stream Recovery, Thread Manager, Home Widget, Quick Tile & Material You Icon",
         ],
         "timestamp": time.time(),
     }
@@ -618,6 +618,81 @@ def _ping_live_url(raw_url: str) -> tuple[int, dict[str, Any]]:
             "http_status": None,
             "latency_ms": round((time.monotonic() - t0) * 1000.0, 1),
             "error": str(exc),
+        }
+
+
+ALLOWED_LOG_UNITS: dict[str, str] = {
+    "zoth-bot-os": "zoth-bot-os.service",
+    "zoth-bolt": "zoth-bolt.service",
+    "chronicle-vault": "chronicle-vault.service",
+    "hermes-gateway": "hermes-gateway.service",
+    "agy-hermes-proxy": "agy-hermes-proxy.service",
+    "zoth-orchestrator": "zoth-orchestrator.service",
+    "azoth-local-agent": "azoth-local-agent.service",
+    "zoth-relay-mobile": "zoth-relay-mobile.service",
+    "sovereign-agent-bridge": "sovereign-agent-bridge.service",
+}
+
+
+def _read_service_logs(unit_key: str, lines: int = 80, query: str = "") -> tuple[int, dict[str, Any]]:
+    clean_key = (unit_key or "zoth-bot-os").strip().lower()
+    if clean_key.endswith(".service"):
+        clean_key = clean_key[:-len(".service")]
+    unit_name = ALLOWED_LOG_UNITS.get(clean_key)
+    if not unit_name:
+        return int(HTTPStatus.BAD_REQUEST), {
+            "ok": False,
+            "error": "unknown_log_unit",
+            "unit": clean_key,
+            "allowed_units": list(ALLOWED_LOG_UNITS.keys()),
+        }
+
+    clamped_lines = max(10, min(250, int(lines or 80)))
+    q = (query or "").strip().lower()
+
+    if os.environ.get("ZOTH_BOT_TEST_MODE") == "1":
+        sample_lines = [
+            f"Dec 09 21:25:01 zothos {clean_key}[1000]: service active (v{VERSION})",
+            f"Dec 09 21:25:05 zothos {clean_key}[1000]: GET /health 200 OK",
+            f"Dec 09 21:25:09 zothos {clean_key}[1000]: simulated test-mode journal tail",
+        ]
+        filtered = [ln for ln in sample_lines if not q or q in ln.lower()]
+        return int(HTTPStatus.OK), {
+            "ok": True,
+            "unit": clean_key,
+            "systemd_unit": unit_name,
+            "allowed_units": list(ALLOWED_LOG_UNITS.keys()),
+            "lines": filtered,
+            "line_count": len(filtered),
+            "simulated": True,
+        }
+
+    try:
+        proc = subprocess.run(
+            ["journalctl", "--user", "-u", unit_name, "-n", str(clamped_lines), "--no-pager", "-o", "short"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        raw_lines = [ln for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        if q:
+            raw_lines = [ln for ln in raw_lines if q in ln.lower()]
+        return int(HTTPStatus.OK), {
+            "ok": True,
+            "unit": clean_key,
+            "systemd_unit": unit_name,
+            "allowed_units": list(ALLOWED_LOG_UNITS.keys()),
+            "lines": raw_lines[-clamped_lines:],
+            "line_count": len(raw_lines[-clamped_lines:]),
+            "returncode": proc.returncode,
+        }
+    except Exception as exc:
+        return int(HTTPStatus.INTERNAL_SERVER_ERROR), {
+            "ok": False,
+            "unit": clean_key,
+            "error": "journalctl_failed",
+            "detail": str(exc),
         }
 
 
@@ -1878,6 +1953,19 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._send_json(_build_system_telemetry())
             return
 
+        if path == "/api/system/logs":
+            qs = urllib.parse.parse_qs(parsed.query)
+            unit = qs.get("unit", ["zoth-bot-os"])[0]
+            raw_lines = qs.get("lines", ["80"])[0]
+            try:
+                line_count = int(raw_lines)
+            except ValueError:
+                line_count = 80
+            q = qs.get("q", [""])[0]
+            code, payload = _read_service_logs(unit, lines=line_count, query=q)
+            self._send_json(payload, code)
+            return
+
         if path == "/api/comfy/status":
             self._handle_comfy_status()
             return
@@ -2296,12 +2384,22 @@ def ensure_dirs() -> None:
     SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that suppresses noisy BrokenPipeError tracebacks from mobile disconnect aborts."""
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def run_server(host: str = "127.0.0.1", port: int = 8190) -> None:
     ensure_dirs()
     sched_mod = _load_optional_module("social_scheduler")
     if sched_mod is not None and hasattr(sched_mod, "start_scheduler"):
         sched_mod.start_scheduler()
-    server = ThreadingHTTPServer((host, port), ZothBotHandler)
+    server = QuietThreadingHTTPServer((host, port), ZothBotHandler)
     server.daemon_threads = True
     print(f"Zoth Bot OS v{VERSION} listening on http://{host}:{port} (Tailscale: {TAILSCALE_URL})", flush=True)
     try:

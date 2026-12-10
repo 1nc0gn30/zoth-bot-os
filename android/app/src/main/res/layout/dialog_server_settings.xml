@@ -305,6 +305,43 @@
             android:progressTint="@color/gold_primary"
             android:thumbTint="@color/gold_bright" />
 
+        <!-- WebView Interface Text Scale Slider (85%..130%) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/pref_text_zoom"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/labelTextZoom"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textColor="@color/gold_bright"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+        </LinearLayout>
+
+        <SeekBar
+            android:id="@+id/seekTextZoom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:max="9"
+            android:progress="3"
+            android:progressTint="@color/gold_primary"
+            android:thumbTint="@color/gold_bright" />
+
         <!-- Maintenance Actions -->
         <LinearLayout
             android:layout_width="match_parent"

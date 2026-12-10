@@ -26,6 +26,8 @@
     <string name="pref_app_lock">Require Device PIN / Biometric Lock</string>
     <string name="pref_hide_chrome">Hide Floating Top-Right Buttons</string>
     <string name="pref_tts_speed">Read-Aloud Speech Rate</string>
+    <string name="pref_text_zoom">Interface Text Scale</string>
+    <string name="action_process_text_label">Ask Zoth Bot</string>
     <string name="vpn_checking">Checking network &amp; Tailscale VPN…</string>
     <string name="offline_title">Connection Interrupted</string>
     <string name="offline_subtitle">Unable to reach your Zoth Bot OS node. Verify Tailscale or LAN connectivity.</string>

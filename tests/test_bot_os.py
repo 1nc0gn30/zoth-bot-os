@@ -87,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.9.0"
+    assert data["version"] == "2.0.0"
     assert "tailscale_url" in data
 
 
@@ -265,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.9.0"
+    assert data["version"] == "2.0.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -417,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "1.9.0"
+    assert data["version"] == "2.0.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -555,7 +555,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "1.9.0"
+    assert data["version"] == "2.0.0"
     ids = {m["id"] for m in data["macros"]}
     assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
 
@@ -873,9 +873,9 @@ def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
     st, ver = _http_json(live_server, "/api/app/version")
     assert st == 200
     assert ver["ok"] is True
-    assert ver["server_version"] == "1.9.0"
-    assert ver["apk_version"] == "1.9.0"
-    assert ver["apk_version_code"] == 11
+    assert ver["server_version"] == "2.0.0"
+    assert ver["apk_version"] == "2.0.0"
+    assert ver["apk_version_code"] == 12
     assert ver["apk_url"].endswith(".apk")
 
     ust, ures = _http_json(live_server, "/api/app/update", method="POST", body={"action": "rebuild-apk"})
@@ -969,18 +969,33 @@ def test_chat_job_snapshot_endpoint(live_server: str) -> None:
     assert mst == 404 and mdata["error"] == "job_not_found"
 
 
-def test_android_v190_native_shell_contract_and_web_hooks() -> None:
+def test_system_logs_allowlist_and_filter(live_server: str) -> None:
+    st, data = _http_json(live_server, "/api/system/logs?unit=zoth-bot-os&lines=40")
+    assert st == 200 and data["ok"] is True
+    assert data["unit"] == "zoth-bot-os"
+    assert data["line_count"] >= 1
+    assert "zoth-bolt" in data["allowed_units"]
+
+    fst, fdata = _http_json(live_server, "/api/system/logs?unit=zoth-bot-os&q=health")
+    assert fst == 200 and fdata["ok"] is True and all("health" in ln.lower() for ln in fdata["lines"])
+
+    bad_st, bad_data = _http_json(live_server, "/api/system/logs?unit=../../etc/passwd")
+    assert bad_st == 400 and bad_data["ok"] is False and bad_data["error"] == "unknown_log_unit"
+
+
+def test_android_v200_native_shell_contract_and_web_hooks() -> None:
     root = Path(__file__).resolve().parent.parent
     manifest = (root / "android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     main_java = (root / "android/app/src/main/java/tech/nullai/zothbotos/MainActivity.java").read_text(encoding="utf-8")
     app_js = (root / "public/app.js").read_text(encoding="utf-8")
     index_html = (root / "public/index.html").read_text(encoding="utf-8")
 
-    # Manifest declares v1.9.0 native components, foreground keep-alive & Android 11+ <queries>
+    # Manifest declares v2.0.0 native components, foreground keep-alive, PROCESS_TEXT & Android 11+ <queries>
     for token in (
         "POST_NOTIFICATIONS",
         "FOREGROUND_SERVICE_DATA_SYNC",
         "android.intent.action.SEND_MULTIPLE",
+        "android.intent.action.PROCESS_TEXT",
         "ZothBotWidgetProvider",
         "ZothQuickTileService",
         "ZothKeepAliveService",
@@ -990,7 +1005,7 @@ def test_android_v190_native_shell_contract_and_web_hooks() -> None:
     ):
         assert token in manifest, f"Missing manifest token: {token}"
 
-    # Native bridge exposes v1.9.0 voice, downloads, clipboard, keep-alive, notifications & verified OTA
+    # Native bridge exposes v2.0.0 voice, AudioFocus, TextZoom, downloads, clipboard, keep-alive & verified OTA
     for bridge_fn in (
         "hasNativeVoice",
         "startVoiceInput",
@@ -1006,12 +1021,14 @@ def test_android_v190_native_shell_contract_and_web_hooks() -> None:
         "syncBotShortcuts",
         "updateWidgetStatus",
         "onRenderProcessGone",
+        "requestTtsAudioFocus",
+        "setTextZoom",
         "getNativeCapabilitiesJson",
         "getNativePreferencesJson",
     ):
         assert bridge_fn in main_java, f"Missing ZothNativeBridge method: {bridge_fn}"
 
-    # Web deck registers matching Android native callbacks & v1.9.0 UI surfaces
+    # Web deck registers matching Android native callbacks & v2.0.0 UI surfaces
     for hook in (
         "__zothHandleAndroidBack",
         "__zothVoiceState",
@@ -1026,6 +1043,9 @@ def test_android_v190_native_shell_contract_and_web_hooks() -> None:
         "__zothChromeHidden",
         "__zothStopActiveRun",
         "__zothReadLastReply",
+        "openVoiceHud",
+        "openArtifactPreview",
+        "loadHostLogs",
     ):
         assert hook in app_js, f"Missing JS native callback hook: {hook}"
 
@@ -1033,13 +1053,18 @@ def test_android_v190_native_shell_contract_and_web_hooks() -> None:
         "android/app/src/main/java/tech/nullai/zothbotos/DynamicShortcutHelper.java",
         "android/app/src/main/java/tech/nullai/zothbotos/ZothKeepAliveService.java",
         "android/app/src/main/java/tech/nullai/zothbotos/ZothActionReceiver.java",
+        "android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
     ):
         assert (root / rel).is_file(), f"Missing native file: {rel}"
 
     assert 'id="native-shell-card"' in index_html
     assert 'id="voice-live-bar"' in index_html
+    assert 'id="voice-hud-backdrop"' in index_html
+    assert 'id="artifact-preview-backdrop"' in index_html
+    assert 'id="chat-find-bar"' in index_html
+    assert 'id="host-logs-card"' in index_html
     assert 'id="chat-camera-btn"' in index_html
     assert 'id="threads-sheet-backdrop"' in index_html
     assert 'id="media-lightbox-backdrop"' in index_html
     assert 'id="active-jobs-bar"' in index_html
-    assert "DECK · v1.9.0" in index_html
+    assert "DECK · v2.0.0" in index_html

@@ -67,7 +67,16 @@
     boltPreviewMode: 'desktop',
     nativePrefs: {},
     nativeCaps: null,
-    usingNativeVoice: false
+    usingNativeVoice: false,
+    voiceHudOpen: false,
+    voiceAutoLoop: true,
+    voicePhase: 'idle',
+    artifactCode: '',
+    artifactLang: 'html',
+    findMatches: [],
+    findIdx: -1,
+    lastHostLogsText: '',
+    lastHostLogsUnit: 'zoth-bot-os'
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -126,13 +135,19 @@
 
     const withPlaceholders = text.replace(/```([\w.+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
       const idx = codeBlocks.length;
-      const safeLang = escapeHtml((lang || 'code').trim() || 'code');
+      const rawLang = (lang || 'code').trim().toLowerCase() || 'code';
+      const safeLang = escapeHtml(rawLang);
       const safeCode = escapeHtml(code.replace(/\n$/, ''));
+      const canPreview = rawLang === 'html' || rawLang === 'htm' || rawLang === 'svg';
       codeBlocks.push(
-        `<div class="code-block">` +
+        `<div class="code-block" data-code-lang="${safeLang}">` +
           `<div class="code-block-head">` +
             `<span class="code-lang">${safeLang}</span>` +
-            `<button class="code-copy-btn" type="button">Copy</button>` +
+            `<span class="code-block-actions">` +
+              (canPreview ? `<button class="code-preview-btn" type="button">▶ Preview</button>` : '') +
+              `<button class="code-save-btn" type="button">↓ Save</button>` +
+              `<button class="code-copy-btn" type="button">Copy</button>` +
+            `</span>` +
           `</div>` +
           `<pre><code>${safeCode}</code></pre>` +
         `</div>`
@@ -413,6 +428,7 @@
     if (tabName === 'system') {
       loadSystemStatus();
       renderNativeShellCard();
+      loadHostLogs();
     }
     try {
       window.ZothNative?.setPullToRefreshEnabled?.(tabName !== 'chat');
@@ -889,6 +905,7 @@
     const rawEngine = (params.get('engine') || '').trim().toLowerCase();
     const rawBot = (params.get('bot') || '').trim();
     const wantVoice = params.get('voice') === '1' || params.get('voice') === 'true';
+    const wantVoiceLoop = params.get('voice_loop') === '1' || params.get('voice_loop') === 'true';
     const wantReadLast = params.get('read_last') === '1' || params.get('read_last') === 'true';
     const validTabs = ['chat', 'bots', 'bolt', 'convos', 'social', 'cove', 'system'];
     const targetTab = validTabs.includes(rawTab) ? rawTab : '';
@@ -931,7 +948,10 @@
       }
     }
 
-    if (wantVoice) {
+    if (wantVoiceLoop) {
+      switchTab('chat');
+      setTimeout(() => openVoiceHud(true), 320);
+    } else if (wantVoice) {
       switchTab('chat');
       setTimeout(() => toggleVoiceInput(true), 320);
     }
@@ -941,7 +961,7 @@
       setTimeout(() => window.__zothReadLastReply?.(), 420);
     }
 
-    if (shareTitle || shareText || shareUrl || targetTab || rawEngine || rawBot || wantVoice || wantReadLast) {
+    if (shareTitle || shareText || shareUrl || targetTab || rawEngine || rawBot || wantVoice || wantVoiceLoop || wantReadLast) {
       try {
         window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
       } catch {}
@@ -951,14 +971,61 @@
   let toggleVoiceInput = () => {};
 
   function updateVoiceRmsBars(level) {
-    const bars = $$('#voice-bars .voice-bar');
-    if (!bars.length) return;
     const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+    const bars = $$('#voice-bars .voice-bar');
     const weights = [0.55, 0.9, 1.0, 0.85, 0.5];
     bars.forEach((bar, i) => {
       const h = Math.round(5 + clamped * weights[i % weights.length] * 15);
       bar.style.height = `${h}px`;
     });
+    const orbBars = $$('#voice-orb-bars .voice-orb-bar');
+    const orbWeights = [0.4, 0.72, 0.95, 1.0, 0.92, 0.68, 0.42];
+    orbBars.forEach((bar, i) => {
+      const h = Math.round(10 + clamped * orbWeights[i % orbWeights.length] * 34);
+      bar.style.height = `${h}px`;
+    });
+  }
+
+  function updateVoiceHudPhase(phase, transcriptText = null) {
+    state.voicePhase = phase;
+    const orb = $('#voice-orb');
+    const phaseEl = $('#voice-hud-phase');
+    const engEl = $('#voice-hud-engine');
+    const trEl = $('#voice-hud-transcript');
+    if (orb) {
+      orb.classList.toggle('is-listening', phase === 'listening');
+      orb.classList.toggle('is-speaking', phase === 'speaking');
+    }
+    const labels = {
+      idle: 'TAP SPEAK TO START',
+      listening: 'LISTENING…',
+      thinking: 'THINKING…',
+      speaking: 'SPEAKING REPLY…'
+    };
+    if (phaseEl) phaseEl.textContent = labels[phase] || 'READY';
+    if (engEl) engEl.textContent = `${(state.engine || 'agy').toUpperCase()}${state.model ? ` · ${state.model}` : ''}`;
+    if (trEl && transcriptText !== null) trEl.textContent = transcriptText;
+  }
+
+  function openVoiceHud(autoStartMic = true) {
+    const bd = $('#voice-hud-backdrop');
+    if (!bd) return;
+    state.voiceHudOpen = true;
+    bd.classList.remove('is-hidden');
+    updateVoiceHudPhase('idle', 'Speak naturally — your prompt sends automatically and replies are read aloud.');
+    haptic('tap');
+    if (autoStartMic) {
+      stopSpeakingNow();
+      setTimeout(() => toggleVoiceInput(true), 180);
+    }
+  }
+
+  function closeVoiceHud() {
+    state.voiceHudOpen = false;
+    $('#voice-hud-backdrop')?.classList.add('is-hidden');
+    if (state.isRecordingVoice) toggleVoiceInput(false);
+    stopSpeakingNow();
+    updateVoiceHudPhase('idle');
   }
 
   function initVoiceInput() {
@@ -1001,10 +1068,29 @@
 
       window.__zothVoiceState = (listening, msg) => {
         setVoiceState(Boolean(listening), listening ? (msg || 'Listening… speak your prompt') : '');
+        if (state.voiceHudOpen) {
+          if (listening) updateVoiceHudPhase('listening');
+          else if (state.voicePhase === 'listening') updateVoiceHudPhase('idle');
+        }
         if (!listening && msg && !msg.startsWith('Processing')) toast(msg);
       };
 
       window.__zothVoiceResult = (transcript, isFinal) => {
+        const clean = String(transcript || '').trim();
+        if (state.voiceHudOpen && clean) {
+          updateVoiceHudPhase(isFinal ? 'thinking' : 'listening', clean);
+          if (isFinal) {
+            state.voiceBaseText = '';
+            const input = $('#chat-input');
+            if (input) {
+              input.value = '';
+              input.style.height = 'auto';
+            }
+            haptic('confirm');
+            sendChatMessage(clean);
+            return;
+          }
+        }
         applyVoiceTranscript(transcript);
         if (isFinal) {
           const input = $('#chat-input');
@@ -1014,7 +1100,7 @@
       };
 
       window.__zothVoiceRms = (level) => {
-        if (state.isRecordingVoice) updateVoiceRmsBars(level);
+        if (state.isRecordingVoice || state.voiceHudOpen) updateVoiceRmsBars(level);
       };
 
       toggleVoiceInput = (forceStart = false) => {
@@ -1090,6 +1176,26 @@
   }
 
   function handleCodeCopyClick(e) {
+    const prevBtn = e.target.closest('.code-preview-btn');
+    if (prevBtn) {
+      const block = prevBtn.closest('.code-block');
+      const codeEl = block?.querySelector('pre code');
+      if (codeEl) openArtifactPreview(block.dataset.codeLang || 'html', codeEl.textContent || '');
+      return;
+    }
+    const saveBtn = e.target.closest('.code-save-btn');
+    if (saveBtn) {
+      const block = saveBtn.closest('.code-block');
+      const codeEl = block?.querySelector('pre code');
+      if (codeEl) {
+        const lang = (block.dataset.codeLang || 'txt').toLowerCase();
+        const extMap = { javascript: 'js', typescript: 'ts', python: 'py', bash: 'sh', shell: 'sh', markdown: 'md', yaml: 'yml' };
+        const ext = extMap[lang] || (lang === 'code' ? 'txt' : lang.replace(/[^a-z0-9]/g, '') || 'txt');
+        const mime = ext === 'html' || ext === 'htm' ? 'text/html' : ext === 'svg' ? 'image/svg+xml' : 'text/plain';
+        saveOrDownloadTextFile(`zoth-snippet-${Date.now()}.${ext}`, codeEl.textContent || '', mime);
+      }
+      return;
+    }
     const btn = e.target.closest('.code-copy-btn');
     if (!btn) return;
     const block = btn.closest('.code-block');
@@ -1101,6 +1207,125 @@
     setTimeout(() => {
       btn.textContent = prev;
     }, 1500);
+  }
+
+  function openArtifactPreview(lang, code) {
+    const bd = $('#artifact-preview-backdrop');
+    const frame = $('#artifact-preview-iframe');
+    const title = $('#artifact-preview-title');
+    if (!bd || !frame) return;
+    state.artifactLang = (lang || 'html').toLowerCase();
+    state.artifactCode = String(code || '');
+    const isSvg = state.artifactLang === 'svg' || state.artifactCode.trim().startsWith('<svg');
+    const srcdoc = isSvg
+      ? `<!doctype html><html><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0c10;">${state.artifactCode}</body></html>`
+      : state.artifactCode;
+    frame.srcdoc = srcdoc;
+    frame.classList.remove('is-mobile');
+    $('#artifact-mode-desktop')?.classList.add('is-active');
+    $('#artifact-mode-mobile')?.classList.remove('is-active');
+    if (title) title.textContent = isSvg ? 'SVG Sandbox Preview' : 'HTML Sandbox Preview';
+    bd.classList.remove('is-hidden');
+    haptic('tap');
+  }
+
+  function closeArtifactPreview() {
+    const bd = $('#artifact-preview-backdrop');
+    const frame = $('#artifact-preview-iframe');
+    if (bd) bd.classList.add('is-hidden');
+    if (frame) frame.srcdoc = '';
+  }
+
+  function openChatFind() {
+    switchTab('chat');
+    const bar = $('#chat-find-bar');
+    const inp = $('#chat-find-input');
+    if (!bar || !inp) return;
+    bar.classList.remove('is-hidden');
+    inp.focus();
+    inp.select();
+    runChatFind(inp.value || '');
+  }
+
+  function closeChatFind() {
+    $('#chat-find-bar')?.classList.add('is-hidden');
+    state.findMatches = [];
+    state.findIdx = -1;
+    $$('#chat-feed .msg').forEach((n) => n.classList.remove('is-find-match', 'is-find-current'));
+    if ($('#chat-find-count')) $('#chat-find-count').textContent = '0/0';
+  }
+
+  function runChatFind(query) {
+    const q = String(query || '').trim().toLowerCase();
+    const nodes = $$('#chat-feed .msg');
+    nodes.forEach((n) => n.classList.remove('is-find-match', 'is-find-current'));
+    state.findMatches = [];
+    state.findIdx = -1;
+    if (q) {
+      nodes.forEach((n) => {
+        if ((n.textContent || '').toLowerCase().includes(q)) {
+          n.classList.add('is-find-match');
+          state.findMatches.push(n);
+        }
+      });
+    }
+    if (state.findMatches.length) {
+      state.findIdx = state.findMatches.length - 1;
+      focusCurrentFindMatch();
+    } else if ($('#chat-find-count')) {
+      $('#chat-find-count').textContent = '0/0';
+    }
+  }
+
+  function stepChatFind(delta) {
+    if (!state.findMatches.length) return;
+    state.findIdx = (state.findIdx + delta + state.findMatches.length) % state.findMatches.length;
+    focusCurrentFindMatch();
+  }
+
+  function focusCurrentFindMatch() {
+    state.findMatches.forEach((n, idx) => n.classList.toggle('is-find-current', idx === state.findIdx));
+    const current = state.findMatches[state.findIdx];
+    current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if ($('#chat-find-count')) {
+      $('#chat-find-count').textContent = `${state.findIdx + 1}/${state.findMatches.length}`;
+    }
+  }
+
+  async function loadHostLogs() {
+    const unit = $('#host-logs-unit')?.value || 'zoth-bot-os';
+    const lines = Number($('#host-logs-lines')?.value || 80);
+    const q = ($('#host-logs-filter')?.value || '').trim();
+    const out = $('#host-logs-output');
+    const countEl = $('#host-logs-count');
+    if (!out) return;
+    state.lastHostLogsUnit = unit;
+    try {
+      const qs = new URLSearchParams({ unit, lines: String(lines) });
+      if (q) qs.set('q', q);
+      const data = await apiJson(`/api/system/logs?${qs.toString()}`);
+      const rows = Array.isArray(data.lines) ? data.lines : [];
+      state.lastHostLogsText = rows.join('\n');
+      if (countEl) countEl.textContent = `${rows.length} lines`;
+      out.textContent = rows.length ? state.lastHostLogsText : `No log lines matched for ${unit}.service.`;
+      out.scrollTop = out.scrollHeight;
+    } catch (err) {
+      if (countEl) countEl.textContent = 'ERR';
+      out.textContent = `Unable to read logs for ${unit}: ${err.message}`;
+    }
+  }
+
+  function diagnoseHostLogsInChat() {
+    const tail = (state.lastHostLogsText || '').split('\n').slice(-30).join('\n').trim();
+    if (!tail) {
+      toast('Tap Tail first to load daemon logs');
+      return;
+    }
+    const unit = state.lastHostLogsUnit || 'zoth-bot-os';
+    switchTab('chat');
+    const prompt = `Diagnose these recent \`${unit}.service\` logs and give concrete fixes for any warnings or errors:\n\n\`\`\`log\n${tail}\n\`\`\``;
+    sendChatMessage(prompt);
+    toast(`Sent ${unit} logs to ${(state.engine || 'agent').toUpperCase()}`);
   }
 
   function createMessageNode(m) {
@@ -1445,8 +1670,13 @@
         'chat'
       );
     } catch {}
-    if (!isError && state.nativePrefs?.auto_read_replies && preview) {
+    if (!isError && (state.voiceHudOpen || state.nativePrefs?.auto_read_replies) && preview) {
+      if (state.voiceHudOpen) {
+        updateVoiceHudPhase('speaking', preview);
+      }
       speakReplyText(assistantMsg.id, assistantMsg.text, null);
+    } else if (state.voiceHudOpen) {
+      updateVoiceHudPhase('idle', preview || 'Done.');
     }
   }
 
@@ -3312,13 +3542,75 @@
       e.currentTarget.setAttribute('aria-pressed', state.agySandbox ? 'true' : 'false');
     });
 
-    // Voice-to-text mic button + live equalizer bar actions + direct native camera snap
+    // Voice-to-text mic button + live equalizer bar + Hands-Free Voice Loop HUD + camera snap
     initVoiceInput();
+    $('#voice-bar-hud')?.addEventListener('click', () => openVoiceHud(false));
     $('#voice-bar-stop')?.addEventListener('click', () => toggleVoiceInput(false));
     $('#voice-bar-send')?.addEventListener('click', () => {
       if (state.isRecordingVoice) toggleVoiceInput(false);
       $('#chat-form')?.requestSubmit();
     });
+    $('#voice-hud-close')?.addEventListener('click', closeVoiceHud);
+    $('#voice-hud-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === $('#voice-hud-backdrop')) closeVoiceHud();
+    });
+    $('#voice-hud-mic-btn')?.addEventListener('click', () => {
+      stopSpeakingNow();
+      toggleVoiceInput(false);
+    });
+    $('#voice-hud-autoloop-btn')?.addEventListener('click', (e) => {
+      state.voiceAutoLoop = !state.voiceAutoLoop;
+      e.currentTarget.textContent = `Auto-Loop: ${state.voiceAutoLoop ? 'ON' : 'OFF'}`;
+      e.currentTarget.setAttribute('aria-pressed', state.voiceAutoLoop ? 'true' : 'false');
+      haptic('tap');
+    });
+    // In-Chat Find Bar
+    $('#chat-find-toggle-btn')?.addEventListener('click', openChatFind);
+    $('#chat-find-close')?.addEventListener('click', closeChatFind);
+    $('#chat-find-input')?.addEventListener('input', (e) => runChatFind(e.target.value));
+    $('#chat-find-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        stepChatFind(e.shiftKey ? -1 : 1);
+      }
+    });
+    $('#chat-find-prev')?.addEventListener('click', () => stepChatFind(-1));
+    $('#chat-find-next')?.addEventListener('click', () => stepChatFind(1));
+    // Sandboxed Code Artifact Preview Modal
+    $('#artifact-preview-close')?.addEventListener('click', closeArtifactPreview);
+    $('#artifact-preview-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === $('#artifact-preview-backdrop')) closeArtifactPreview();
+    });
+    $('#artifact-mode-desktop')?.addEventListener('click', () => {
+      $('#artifact-preview-iframe')?.classList.remove('is-mobile');
+      $('#artifact-mode-desktop')?.classList.add('is-active');
+      $('#artifact-mode-mobile')?.classList.remove('is-active');
+    });
+    $('#artifact-mode-mobile')?.addEventListener('click', () => {
+      $('#artifact-preview-iframe')?.classList.add('is-mobile');
+      $('#artifact-mode-mobile')?.classList.add('is-active');
+      $('#artifact-mode-desktop')?.classList.remove('is-active');
+    });
+    $('#artifact-save-btn')?.addEventListener('click', () => {
+      if (!state.artifactCode) return;
+      const ext = state.artifactLang === 'svg' ? 'svg' : 'html';
+      const mime = ext === 'svg' ? 'image/svg+xml' : 'text/html';
+      saveOrDownloadTextFile(`zoth-artifact-${Date.now()}.${ext}`, state.artifactCode, mime);
+    });
+    // Live Host Daemon Log Viewer
+    $('#host-logs-refresh-btn')?.addEventListener('click', loadHostLogs);
+    $('#host-logs-unit')?.addEventListener('change', loadHostLogs);
+    $('#host-logs-lines')?.addEventListener('change', loadHostLogs);
+    let hostLogsFilterTimer = null;
+    $('#host-logs-filter')?.addEventListener('input', () => {
+      clearTimeout(hostLogsFilterTimer);
+      hostLogsFilterTimer = setTimeout(loadHostLogs, 220);
+    });
+    $('#host-logs-copy-btn')?.addEventListener('click', () => {
+      if (!state.lastHostLogsText) return toast('No logs loaded yet');
+      copyText(state.lastHostLogsText, `Copied ${state.lastHostLogsUnit} logs`);
+    });
+    $('#host-logs-diagnose-btn')?.addEventListener('click', diagnoseHostLogsInChat);
     const camBtn = $('#chat-camera-btn');
     if (camBtn && window.ZothNative && typeof window.ZothNative.capturePhotoAndAttach === 'function') {
       camBtn.classList.remove('is-hidden');
@@ -3414,6 +3706,11 @@
       if (tabNums[key]) {
         e.preventDefault();
         switchTab(tabNums[key]);
+        return;
+      }
+      if (key === 'f' && !e.shiftKey && state.tab === 'chat') {
+        e.preventDefault();
+        openChatFind();
         return;
       }
       if (key === 'n' && !e.shiftKey) {
@@ -4734,6 +5031,10 @@
           speakingMsgId = null;
           resetSpeakButtonLabels(null);
         }
+        if (state.voiceHudOpen) {
+          updateVoiceHudPhase('idle');
+          if (state.voiceAutoLoop) setTimeout(() => { if (state.voiceHudOpen) toggleVoiceInput(true); }, 450);
+        }
       };
       window.speechSynthesis.speak(u);
     } else {
@@ -4838,6 +5139,11 @@
     } else if (act === 'check-update') {
       switchTab('system');
       checkAppUpdate(true);
+    } else if (act === 'voice-loop') {
+      switchTab('chat');
+      openVoiceHud(true);
+    } else if (act === 'find-chat') {
+      openChatFind();
     } else if (act === 'manage-threads') {
       openThreadsSheet();
     } else if (act === 'new-thread') {
@@ -5093,6 +5399,21 @@
   }
 
   function handleAndroidBack() {
+    const artifact = $('#artifact-preview-backdrop');
+    if (artifact && !artifact.classList.contains('is-hidden')) {
+      closeArtifactPreview();
+      return true;
+    }
+    const voiceHud = $('#voice-hud-backdrop');
+    if (voiceHud && !voiceHud.classList.contains('is-hidden')) {
+      closeVoiceHud();
+      return true;
+    }
+    const findBar = $('#chat-find-bar');
+    if (findBar && !findBar.classList.contains('is-hidden')) {
+      closeChatFind();
+      return true;
+    }
     const lightbox = $('#media-lightbox-backdrop');
     if (lightbox && !lightbox.classList.contains('is-hidden')) {
       closeMediaLightbox();
@@ -5203,9 +5524,20 @@
           speakingMsgId = null;
           resetSpeakButtonLabels(null);
         }
+        if (state.voiceHudOpen) {
+          updateVoiceHudPhase('idle');
+          if (state.voiceAutoLoop) {
+            setTimeout(() => {
+              if (state.voiceHudOpen && !state.isRecordingVoice && !state.activeJobId) {
+                toggleVoiceInput(true);
+              }
+            }, 450);
+          }
+        }
       } else if (utteranceId) {
         speakingMsgId = utteranceId;
         resetSpeakButtonLabels(utteranceId);
+        if (state.voiceHudOpen) updateVoiceHudPhase('speaking');
       }
     };
 
@@ -5564,7 +5896,7 @@
   async function draftXPostWithAgy() {
     const inp = $('#x-direct-text');
     const btn = $('#x-direct-ai-draft-btn');
-    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v1.9.0 with Android foreground keep-alive streaming, notification Copy/Stop actions, Thread Manager, and native voice + camera';
+    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v2.0.0 with Hands-Free Voice Loop HUD, Android Ask Zoth Bot text selection, HTML/SVG artifact preview, and live systemd log diagnostics';
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Drafting…';
