@@ -95,8 +95,8 @@ public class MainActivity extends AppCompatActivity {
 
     public static final String ACTION_SHORTCUT = "tech.nullai.zothbotos.SHORTCUT";
 
-    private static final String APP_VERSION_NAME = "2.1.0";
-    private static final int APP_VERSION_CODE = 13;
+    private static final String APP_VERSION_NAME = BuildConfig.VERSION_NAME;
+    private static final int APP_VERSION_CODE = BuildConfig.VERSION_CODE;
     private static final String USER_AGENT_SUFFIX = " ZothBotOS-Android/" + APP_VERSION_NAME;
     private static final String TAILSCALE_PACKAGE = "com.tailscale.ipn";
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2000L;
@@ -1341,7 +1341,7 @@ public class MainActivity extends AppCompatActivity {
                     openExternalUri(target);
                     return true;
                 }
-                if (AppPreferences.isSameOrLocalHost(target, appPrefs.getServerUrl())) {
+                if (AppPreferences.isSameOrigin(target, appPrefs.getServerUrl())) {
                     return false;
                 }
                 openExternalUri(target);
@@ -1476,7 +1476,7 @@ public class MainActivity extends AppCompatActivity {
             }
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 boolean queued = ZothDownloadHelper.enqueueHttpDownload(
-                        this, url, contentDisposition, mimetype, appPrefs.getAuthToken());
+                        this, url, contentDisposition, mimetype, appPrefs.getAuthToken(), appPrefs.getServerUrl());
                 if (queued) {
                     Toast.makeText(this, "Downloading to Downloads/ZothBotOS…", Toast.LENGTH_SHORT).show();
                     return;
@@ -2383,6 +2383,11 @@ public class MainActivity extends AppCompatActivity {
         if (resolvedUrl.startsWith("/")) {
             resolvedUrl = appPrefs.getServerUrl() + resolvedUrl;
         }
+        Uri updateUri = Uri.parse(resolvedUrl);
+        if (!AppPreferences.isTrustedTailnetUpdateOrigin(updateUri, appPrefs.getServerUrl())) {
+            emitUpdateProgress(-1, "Blocked untrusted APK update origin.");
+            return;
+        }
 
         final String finalUrl = resolvedUrl;
         emitUpdateProgress(5, "Connecting to Zoth Bot OS host…");
@@ -2399,9 +2404,9 @@ public class MainActivity extends AppCompatActivity {
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
-                conn.setInstanceFollowRedirects(true);
+                conn.setInstanceFollowRedirects(false);
                 String token = appPrefs.getAuthToken();
-                if (!TextUtils.isEmpty(token)) {
+                if (!TextUtils.isEmpty(token) && AppPreferences.isSameOrigin(updateUri, appPrefs.getServerUrl())) {
                     conn.setRequestProperty("Authorization", "Bearer " + token);
                     conn.setRequestProperty("X-Zoth-Token", token);
                 }

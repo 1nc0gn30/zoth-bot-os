@@ -42,7 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 APK_VERSION_CODE = 13
 
 # Ensure local directory is on sys.path for sibling imports

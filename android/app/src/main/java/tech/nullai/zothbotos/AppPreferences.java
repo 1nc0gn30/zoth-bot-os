@@ -438,6 +438,39 @@ public final class AppPreferences {
         return isSameOrLocalHostName(target.getHost(), configuredHost);
     }
 
+    public static boolean isSameOrigin(@Nullable Uri target, @Nullable String configuredUrl) {
+        if (target == null || configuredUrl == null || configuredUrl.trim().isEmpty()) {
+            return false;
+        }
+        Uri base = Uri.parse(configuredUrl.trim());
+        String s1 = target.getScheme();
+        String s2 = base.getScheme();
+        String h1 = target.getHost();
+        String h2 = base.getHost();
+        if (s1 == null || s2 == null || h1 == null || h2 == null) {
+            return false;
+        }
+        if (!s1.equalsIgnoreCase(s2) || !h1.equalsIgnoreCase(h2)) {
+            return false;
+        }
+        int p1 = target.getPort() > 0 ? target.getPort() : ("https".equalsIgnoreCase(s1) ? 443 : 80);
+        int p2 = base.getPort() > 0 ? base.getPort() : ("https".equalsIgnoreCase(s2) ? 443 : 80);
+        return p1 == p2;
+    }
+
+    public static boolean isTrustedTailnetUpdateOrigin(@Nullable Uri target, @Nullable String configuredUrl) {
+        if (isSameOrigin(target, configuredUrl)) {
+            return true;
+        }
+        if (target == null || configuredUrl == null) return false;
+        Uri base = Uri.parse(configuredUrl.trim());
+        return "https".equalsIgnoreCase(target.getScheme())
+                && target.getHost() != null
+                && base.getHost() != null
+                && target.getHost().equalsIgnoreCase(base.getHost())
+                && target.getPort() == 8888;
+    }
+
     @NonNull
     public static String sanitizeFilename(@Nullable String rawName, @NonNull String fallback) {
         if (rawName == null) {

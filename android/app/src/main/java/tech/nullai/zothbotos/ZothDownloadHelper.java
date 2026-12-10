@@ -108,6 +108,16 @@ public final class ZothDownloadHelper {
             @Nullable String contentDisposition,
             @Nullable String mimeType,
             @Nullable String authToken) {
+        return enqueueHttpDownload(context, url, contentDisposition, mimeType, authToken, null);
+    }
+
+    public static boolean enqueueHttpDownload(
+            @NonNull Context context,
+            @NonNull String url,
+            @Nullable String contentDisposition,
+            @Nullable String mimeType,
+            @Nullable String authToken,
+            @Nullable String configuredServerUrl) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             return false;
         }
@@ -116,15 +126,18 @@ public final class ZothDownloadHelper {
             if (dm == null) {
                 return false;
             }
+            Uri parsedUri = Uri.parse(url);
             String guessed = URLUtil.guessFileName(url, contentDisposition, mimeType);
             String safeName = AppPreferences.sanitizeFilename(guessed, "zoth-download.bin");
-            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            DownloadManager.Request req = new DownloadManager.Request(parsedUri);
             req.setTitle(safeName);
             req.setDescription("Downloading from Zoth Bot OS");
             if (!TextUtils.isEmpty(mimeType)) {
                 req.setMimeType(mimeType);
             }
-            if (!TextUtils.isEmpty(authToken)) {
+            boolean attachAuth = !TextUtils.isEmpty(authToken)
+                    && (configuredServerUrl == null || AppPreferences.isSameOrigin(parsedUri, configuredServerUrl));
+            if (attachAuth) {
                 req.addRequestHeader("Authorization", "Bearer " + authToken);
                 req.addRequestHeader("X-Zoth-Token", authToken);
             }
