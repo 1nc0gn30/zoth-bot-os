@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_shell"
+    android:orientation="vertical"
+    android:padding="10dp">
+
+    <LinearLayout
+        android:id="@+id/widgetBrandHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="6dp">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/ic_launcher_foreground" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.08"
+            android:text="@string/widget_title"
+            android:textColor="@color/gold_bright"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widgetStatusText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="@string/widget_subtitle"
+            android:textColor="@color/gold_primary"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widgetBtnVoice"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1.15"
+            android:background="@drawable/bg_widget_pill_gold"
+            android:gravity="center"
+            android:minHeight="38dp"
+            android:paddingHorizontal="4dp"
+            android:text="@string/widget_btn_voice"
+            android:textColor="@color/gold_bright"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widgetBtnAgy"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_pill"
+            android:gravity="center"
+            android:minHeight="38dp"
+            android:paddingHorizontal="4dp"
+            android:text="@string/widget_btn_agy"
+            android:textColor="@color/text_primary"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widgetBtnHermes"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_pill"
+            android:gravity="center"
+            android:minHeight="38dp"
+            android:paddingHorizontal="4dp"
+            android:text="@string/widget_btn_hermes"
+            android:textColor="@color/text_primary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/widgetBtnBolt"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="0.95"
+            android:background="@drawable/bg_widget_pill"
+            android:gravity="center"
+            android:minHeight="38dp"
+            android:paddingHorizontal="4dp"
+            android:text="@string/widget_btn_bolt"
+            android:textColor="@color/text_primary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/widgetBtnSystem"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="0.95"
+            android:background="@drawable/bg_widget_pill"
+            android:gravity="center"
+            android:minHeight="38dp"
+            android:paddingHorizontal="4dp"
+            android:text="@string/widget_btn_system"
+            android:textColor="@color/text_secondary"
+            android:textSize="11.5sp" />
+
+    </LinearLayout>
+
+</LinearLayout>

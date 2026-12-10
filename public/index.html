@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v1.7.0</div>
+          <div class="brand-sub">DECK · v1.8.0</div>
         </div>
       </div>
 
@@ -220,7 +220,7 @@
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
                   <button class="quick-chip" type="button" data-prompt="List my deployed Netlify sites and flag any that need attention.">List Netlify Sites</button>
                   <button class="quick-chip" type="button" data-prompt="Audit all active local daemons and report any degraded services.">Audit Active Daemons</button>
-                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.6.0 with all 27 AGY models and 1-tap OTA updates.">Draft X Thread</button>
+                  <button class="quick-chip" type="button" data-prompt="Draft a sharp 4-post X thread announcing Zoth Bot OS v1.8.0 with native Android voice dictation, Home Screen widget, Quick Settings tile, and 1-tap OTA updates.">Draft X Thread</button>
                   <button class="quick-chip" type="button" data-prompt="Recall my recent Chronicle Vault conversations and open continuity items.">Recall Recent Convos</button>
                 </div>
               </div>
@@ -228,6 +228,20 @@
 
             <div class="chat-composer-wrap">
               <button class="scroll-bottom-pill is-hidden" type="button" id="chat-scroll-bottom-btn" aria-label="Scroll to latest message">↓ Latest</button>
+              <div class="voice-live-bar is-hidden" id="voice-live-bar" role="status" aria-live="polite">
+                <div class="voice-bars" id="voice-bars" aria-hidden="true">
+                  <span class="voice-bar"></span>
+                  <span class="voice-bar"></span>
+                  <span class="voice-bar"></span>
+                  <span class="voice-bar"></span>
+                  <span class="voice-bar"></span>
+                </div>
+                <span class="voice-live-label" id="voice-live-label">Listening…</span>
+                <div class="voice-live-actions">
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="voice-bar-stop">Stop</button>
+                  <button class="btn-primary ghost-btn--sm" type="button" id="voice-bar-send">Send</button>
+                </div>
+              </div>
               <div class="attachments-bar is-hidden" id="chat-attachments"></div>
               <form class="chat-composer" id="chat-form">
                 <input type="file" id="chat-file-input" class="sr-only" multiple accept="image/*,video/*,audio/*,.pdf,.txt,.md,.json,.csv">
@@ -235,6 +249,12 @@
                 <button class="icon-btn composer-attach" type="button" id="chat-attach-btn" aria-label="Attach photo, video, or file" title="Attach media">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                  </svg>
+                </button>
+                <button class="icon-btn composer-camera is-hidden" type="button" id="chat-camera-btn" aria-label="Snap photo with camera" title="Snap photo with camera">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                    <circle cx="12" cy="13" r="4"/>
                   </svg>
                 </button>
                 <button class="icon-btn composer-voice" type="button" id="chat-voice-btn" aria-label="Voice input" aria-pressed="false" title="Dictate prompt with voice">
@@ -923,7 +943,7 @@
                   <span class="eyebrow">IN-APP SELF-UPDATE &amp; ANDROID OTA</span>
                   <h2 class="card-title">Update Zoth Bot OS Directly From App</h2>
                 </div>
-                <span class="status-pill is-ok" id="app-update-pill">v1.7.0</span>
+                <span class="status-pill is-ok" id="app-update-pill">v1.8.0</span>
               </div>
               <div class="update-meta-row" id="app-update-meta">
                 <span>Checking installed shell vs host release…</span>
@@ -941,6 +961,38 @@
                 <button class="ghost-btn host-action-btn" type="button" id="app-restart-service-btn">↻ Restart Bot OS Host</button>
               </div>
               <div class="inline-result is-hidden" id="app-update-result" role="status"></div>
+            </section>
+
+            <!-- Android Native Shell Capabilities & Controls (v1.8.0) -->
+            <section class="card native-shell-card fleet-card--full" id="native-shell-card" aria-label="Android Native Shell Capabilities">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">ANDROID NATIVE SHELL · v1.8.0</span>
+                  <h2 class="card-title">Mobile Hardware Bridge &amp; Controls</h2>
+                </div>
+                <span class="status-pill" id="native-shell-pill">WEB MODE</span>
+              </div>
+              <div class="update-meta-row" id="native-shell-meta">
+                <span>Install the Android APK for native voice dictation, photo/video share sheet, Home Screen command widget, Quick Settings tile, and background run alerts.</span>
+              </div>
+              <div class="native-cap-grid" id="native-cap-grid">
+                <span class="native-cap-chip" data-cap="native_voice">Native Voice</span>
+                <span class="native-cap-chip" data-cap="camera_snap">Camera Snap</span>
+                <span class="native-cap-chip" data-cap="share_media_upload">Media Share Sheet</span>
+                <span class="native-cap-chip" data-cap="offline_draft_queue">Offline Queue</span>
+                <span class="native-cap-chip" data-cap="notifications_permitted">Background Alerts</span>
+                <span class="native-cap-chip" data-cap="dynamic_bot_shortcuts">Bot Shortcuts</span>
+                <span class="native-cap-chip" data-cap="home_widget">Home Widget</span>
+                <span class="native-cap-chip" data-cap="quick_tile">Quick Tile</span>
+                <span class="native-cap-chip" data-cap="native_downloads">Native Exports</span>
+                <span class="native-cap-chip" data-cap="keyboard_shortcuts">BT Keyboard Deck</span>
+                <span class="native-cap-chip" data-cap="vpn_active">Tailscale VPN</span>
+              </div>
+              <div class="host-controls-grid is-hidden" id="native-shell-actions" style="margin-top:10px;">
+                <button class="btn-primary host-action-btn" type="button" id="native-open-settings-btn">⚙ Native Shell Settings</button>
+                <button class="ghost-btn host-action-btn" type="button" id="native-req-notif-btn">🔔 Enable Alerts</button>
+                <button class="ghost-btn host-action-btn" type="button" id="native-open-tailscale-btn">◈ Open Tailscale</button>
+              </div>
             </section>
 
             <!-- Phone Pairing & Android APK Card -->
@@ -963,7 +1015,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.7.0.apk" download="zoth-bot-os-v1.7.0.apk">Download Android APK v1.7.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v1.8.0.apk" download="zoth-bot-os-v1.8.0.apk">Download Android APK v1.8.0</a>
                   </div>
                 </div>
               </div>
@@ -1194,6 +1246,10 @@
           <button type="button" class="slash-chip" data-slash-action="signal-last">✉ Send Last Reply to Signal</button>
           <button type="button" class="slash-chip" data-slash-action="check-update">⬆ Check / Install Update</button>
           <button type="button" class="slash-chip" data-slash-action="new-thread">+ Start Fresh Thread</button>
+          <button type="button" class="slash-chip" data-slash-action="paste-clipboard">📋 Paste Clipboard</button>
+          <button type="button" class="slash-chip" data-slash-action="read-last">🔊 Read Last Reply</button>
+          <button type="button" class="slash-chip is-hidden" id="slash-camera-snap-chip" data-slash-action="snap-photo">📷 Snap Photo to Chat</button>
+          <button type="button" class="slash-chip is-hidden" id="slash-native-settings-chip" data-slash-action="native-settings">⚙ Native Android Settings</button>
         </div>
       </div>
       <div class="slash-section" id="slash-bots-section">
@@ -1201,6 +1257,14 @@
         <div class="slash-chip-grid" id="slash-bots-grid">
           <button type="button" class="slash-chip" data-slash-bot="">Global Deck (Auto-Bot)</button>
         </div>
+      </div>
+      <div class="slash-kbd-bar" aria-label="Hardware and Bluetooth keyboard shortcuts">
+        <span><kbd>Ctrl+K</kbd> Palette</span>
+        <span><kbd>Ctrl+1–7</kbd> Tabs</span>
+        <span><kbd>Ctrl+Shift+M</kbd> Voice</span>
+        <span><kbd>Ctrl+Shift+E</kbd> Engine</span>
+        <span><kbd>Ctrl+B</kbd> Deck</span>
+        <span><kbd>Esc</kbd> Close</span>
       </div>
     </div>
   </div>

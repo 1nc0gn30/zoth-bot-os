@@ -6,12 +6,19 @@
     android:background="@color/obsidian_bg"
     android:fitsSystemWindows="true">
 
-    <WebView
-        android:id="@+id/webView"
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeRefresh"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/obsidian_bg"
-        android:overScrollMode="never" />
+        android:layout_height="match_parent">
+
+        <WebView
+            android:id="@+id/webView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/obsidian_bg"
+            android:overScrollMode="never" />
+
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <!-- Slim Gold page-load progress bar -->
     <ProgressBar
@@ -28,6 +35,7 @@
 
     <!-- Compact floating Refresh/Reconnect + Server Settings cluster (aligned inside 54px mobile header clearance) -->
     <LinearLayout
+        android:id="@+id/nativeControlsCluster"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
@@ -48,103 +56,229 @@
             android:scaleType="fitCenter"
             android:src="@drawable/ic_refresh" />
 
-        <ImageButton
-            android:id="@+id/btnSettings"
+        <FrameLayout
             android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:alpha="0.92"
-            android:background="@drawable/bg_fab_gear"
-            android:contentDescription="@string/cd_server_settings"
-            android:elevation="6dp"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_settings_gear" />
+            android:layout_height="36dp">
+
+            <ImageButton
+                android:id="@+id/btnSettings"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:alpha="0.92"
+                android:background="@drawable/bg_fab_gear"
+                android:contentDescription="@string/cd_server_settings"
+                android:elevation="6dp"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_settings_gear" />
+
+            <!-- Live connection / Tailscale status dot -->
+            <View
+                android:id="@+id/nativeStatusDot"
+                android:layout_width="9dp"
+                android:layout_height="9dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="1dp"
+                android:layout_marginEnd="1dp"
+                android:background="@drawable/bg_status_dot"
+                android:elevation="8dp" />
+
+        </FrameLayout>
 
     </LinearLayout>
 
     <!-- Clean Obsidian + Gold Offline / Reconnect Overlay -->
-    <LinearLayout
+    <ScrollView
         android:id="@+id/offlineOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@color/obsidian_bg"
         android:clickable="true"
+        android:fillViewport="true"
         android:focusable="true"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="32dp"
         android:visibility="gone">
 
-        <ImageView
-            android:layout_width="76dp"
-            android:layout_height="76dp"
-            android:contentDescription="@string/app_name"
-            android:src="@drawable/ic_launcher_foreground" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/offline_title"
-            android:textColor="@color/gold_bright"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/offlineSubtitle"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
             android:gravity="center"
-            android:text="@string/offline_subtitle"
-            android:textColor="@color/text_secondary"
-            android:textSize="14sp" />
+            android:orientation="vertical"
+            android:padding="28dp">
 
-        <TextView
-            android:id="@+id/offlineUrlText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@color/obsidian_surface"
-            android:fontFamily="monospace"
-            android:gravity="center"
-            android:padding="10dp"
-            android:textColor="@color/gold_primary"
-            android:textSize="12sp" />
+            <ImageView
+                android:layout_width="76dp"
+                android:layout_height="76dp"
+                android:contentDescription="@string/app_name"
+                android:src="@drawable/ic_launcher_foreground" />
 
-        <TextView
-            android:id="@+id/offlineErrorDetail"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:textColor="@color/error_red"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/offline_title"
+                android:textColor="@color/gold_bright"
+                android:textSize="22sp"
+                android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnReconnect"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="24dp"
-            android:background="@drawable/bg_btn_gold"
-            android:text="@string/action_reconnect"
-            android:textAllCaps="false"
-            android:textColor="@color/obsidian_bg"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/offlineSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="@string/offline_subtitle"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/btnOfflineSettings"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_btn_outline"
-            android:text="@string/action_settings"
-            android:textAllCaps="false"
-            android:textColor="@color/gold_primary"
-            android:textSize="15sp" />
+            <!-- Live VPN & Network Diagnostics Pill -->
+            <TextView
+                android:id="@+id/offlineVpnStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card_surface"
+                android:fontFamily="monospace"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="@string/vpn_checking"
+                android:textColor="@color/gold_bright"
+                android:textSize="12sp" />
 
-    </LinearLayout>
+            <TextView
+                android:id="@+id/offlineUrlText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_card_surface"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:padding="10dp"
+                android:textColor="@color/gold_primary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/offlineErrorDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:textColor="@color/error_red"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/offlineCountdownText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnReconnect"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/bg_btn_gold"
+                android:text="@string/action_reconnect"
+                android:textAllCaps="false"
+                android:textColor="@color/obsidian_bg"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnOpenTailscale"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_outline"
+                android:text="@string/action_open_tailscale"
+                android:textAllCaps="false"
+                android:textColor="@color/gold_bright"
+                android:textSize="14.5sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnOfflineSettings"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_outline"
+                android:text="@string/action_settings"
+                android:textAllCaps="false"
+                android:textColor="@color/gold_primary"
+                android:textSize="14.5sp" />
+
+            <!-- Offline Quick-Draft Queue (auto-flushes to Chat on reconnect) -->
+            <LinearLayout
+                android:id="@+id/offlineDraftCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:background="@drawable/bg_card_surface"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:text="@string/offline_draft_header"
+                        android:textColor="@color/gold_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/offlineDraftCountText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/status_green"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <EditText
+                    android:id="@+id/offlineDraftInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_input_field"
+                    android:gravity="top|start"
+                    android:hint="@string/offline_draft_hint"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:minLines="2"
+                    android:maxLines="4"
+                    android:padding="10dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="13.5sp" />
+
+                <Button
+                    android:id="@+id/btnQueueOfflineDraft"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_btn_outline"
+                    android:text="@string/action_queue_draft"
+                    android:textAllCaps="false"
+                    android:textColor="@color/gold_bright"
+                    android:textSize="13sp" />
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+    </ScrollView>
 
 </FrameLayout>

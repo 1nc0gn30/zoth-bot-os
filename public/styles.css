@@ -204,6 +204,20 @@ button {
   gap: 8px;
 }
 
+.mobile-header .icon-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.card,
+.view-header {
+  scroll-margin-top: 66px;
+}
+
 .engine-status-chip {
   display: inline-flex;
   align-items: center;
@@ -2102,27 +2116,33 @@ textarea.text-input {
   gap: 8px;
 }
 
-/* Toast Region */
+/* Toast Region — compact pill below mobile header so it never blocks the Chat composer or Send button */
 .toast-region {
   position: fixed;
-  bottom: calc(68px + env(safe-area-inset-bottom));
-  right: 14px;
-  z-index: 60;
+  top: calc(60px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: auto;
+  right: auto;
+  z-index: 90;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   pointer-events: none;
-  max-width: calc(100vw - 28px);
+  max-width: min(360px, calc(100vw - 24px));
 }
 
 .toast {
-  padding: 10px 14px;
-  border-radius: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
-  font-size: 13px;
-  box-shadow: var(--shadow-card);
+  font-size: 12.5px;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
   pointer-events: auto;
 }
 
@@ -2388,7 +2408,10 @@ textarea.text-input {
   .toast-region {
     bottom: 20px;
     right: 20px;
+    left: auto;
     top: auto;
+    transform: none;
+    align-items: flex-end;
   }
 }
 
@@ -2405,7 +2428,22 @@ textarea.text-input {
    ========================================================================== */
 
 body.is-android-shell .mobile-header {
-  padding-right: 96px;
+  padding-right: 94px;
+  gap: 6px;
+}
+
+@media (max-width: 400px) {
+  body.is-android-shell .mobile-title {
+    font-size: 13.5px;
+    letter-spacing: 0.05em;
+  }
+  body.is-android-shell .engine-status-chip {
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+  body.is-android-shell .mobile-header-actions {
+    gap: 5px;
+  }
 }
 
 .bottom-nav--7 {
@@ -2985,26 +3023,58 @@ body.is-android-shell .mobile-header {
   .chat-toolbar .toolbar-row {
     gap: 6px;
   }
-  .chat-composer {
-    gap: 5px;
+  .chat-composer-wrap {
     padding: 8px 10px;
   }
-  .chat-composer .icon-btn {
-    width: 36px;
-    height: 38px;
-    min-width: 36px;
-    min-height: 38px;
-    padding: 0;
+  .chat-composer {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px 7px;
+    border-radius: 14px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-neutral);
+    transition: border-color 140ms ease;
+  }
+  .chat-composer:focus-within {
+    border-color: var(--accent);
   }
   .chat-composer .composer-input {
-    padding: 9px 10px;
-    font-size: 14px;
-    line-height: 1.3;
+    order: 0;
+    flex: 1 0 100%;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    padding: 2px 2px 6px;
+    min-height: 36px;
+    max-height: 140px;
+    font-size: 14.5px;
+    line-height: 1.38;
   }
+  .chat-composer .composer-input:focus {
+    outline: none;
+    box-shadow: none;
+  }
+  .chat-composer .icon-btn {
+    order: 1;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 10px;
+  }
+  .chat-composer #chat-stop-btn,
   .chat-composer #chat-send-btn {
-    padding: 0 13px;
-    min-height: 38px;
+    order: 2;
+    margin-left: auto;
+    padding: 0 16px;
+    min-height: 36px;
+    border-radius: 10px;
     font-size: 13px;
+  }
+  .chat-composer #chat-stop-btn:not(.is-hidden) + #chat-send-btn {
+    margin-left: 6px;
   }
 }
 
@@ -3045,4 +3115,144 @@ body.is-android-shell .mobile-header {
   .bolt-form-actions button {
     flex: 1 1 100%;
   }
+}
+
+/* v1.8.0 Android Native Shell Capabilities, Keyboard Legend & Voice Pulse */
+.native-cap-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.native-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.native-cap-chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.native-cap-chip.is-on {
+  border-color: var(--border-strong);
+  background: var(--accent-dim);
+  color: var(--text-primary);
+}
+
+.native-cap-chip.is-on::before {
+  background: var(--status-ok, #34d399);
+}
+
+.slash-kbd-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.slash-kbd-bar kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-neutral);
+  background: var(--bg-input);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 10.5px;
+  margin-right: 3px;
+}
+
+.composer-voice.is-recording {
+  border-color: var(--danger, #e55353) !important;
+  color: var(--danger, #e55353) !important;
+  background: rgba(229, 83, 83, 0.14) !important;
+  animation: zothVoicePulse 1.2s ease-in-out infinite;
+}
+
+@keyframes zothVoicePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(229, 83, 83, 0.4); }
+  50% { box-shadow: 0 0 0 6px rgba(229, 83, 83, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-voice.is-recording {
+    animation: none;
+  }
+}
+
+/* Wave 2: Live Voice Equalizer Bar & Image Attachment Thumbnails */
+.voice-live-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: var(--accent-dim);
+  border: 1px solid var(--border-strong);
+}
+
+.voice-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+}
+
+.voice-bar {
+  width: 3px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: height 80ms ease;
+}
+
+.voice-live-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.voice-live-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.attach-chip--img {
+  padding: 3px 8px 3px 4px;
+}
+
+.attach-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--border-neutral);
+  flex-shrink: 0;
 }

@@ -87,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.7.0"
+    assert data["version"] == "1.8.0"
     assert "tailscale_url" in data
 
 
@@ -265,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "1.7.0"
+    assert data["version"] == "1.8.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -417,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "1.7.0"
+    assert data["version"] == "1.8.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -555,7 +555,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "1.7.0"
+    assert data["version"] == "1.8.0"
     ids = {m["id"] for m in data["macros"]}
     assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
 
@@ -873,9 +873,9 @@ def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
     st, ver = _http_json(live_server, "/api/app/version")
     assert st == 200
     assert ver["ok"] is True
-    assert ver["server_version"] == "1.7.0"
-    assert ver["apk_version"] == "1.7.0"
-    assert ver["apk_version_code"] == 9
+    assert ver["server_version"] == "1.8.0"
+    assert ver["apk_version"] == "1.8.0"
+    assert ver["apk_version_code"] == 10
     assert ver["apk_url"].endswith(".apk")
 
     ust, ures = _http_json(live_server, "/api/app/update", method="POST", body={"action": "rebuild-apk"})
@@ -886,3 +886,64 @@ def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
 
     pst, pres = _http_json(live_server, "/api/cove/ping", method="POST", body={"url": "https://coastalcurb.com"})
     assert pst == 200 and pres["ok"] is True and pres["http_status"] == 200
+
+
+def test_android_v180_native_shell_contract_and_web_hooks() -> None:
+    root = Path(__file__).resolve().parent.parent
+    manifest = (root / "android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+    main_java = (root / "android/app/src/main/java/tech/nullai/zothbotos/MainActivity.java").read_text(encoding="utf-8")
+    app_js = (root / "public/app.js").read_text(encoding="utf-8")
+    index_html = (root / "public/index.html").read_text(encoding="utf-8")
+
+    # Manifest declares v1.8.0 native components & Android 11+ <queries>
+    for token in (
+        "POST_NOTIFICATIONS",
+        "android.intent.action.SEND_MULTIPLE",
+        "ZothBotWidgetProvider",
+        "ZothQuickTileService",
+        "com.tailscale.ipn",
+        "RECOGNIZE_SPEECH",
+    ):
+        assert token in manifest, f"Missing manifest token: {token}"
+
+    # Native bridge exposes v1.8.0 voice, downloads, clipboard, notifications & verified OTA
+    for bridge_fn in (
+        "hasNativeVoice",
+        "startVoiceInput",
+        "stopVoiceInput",
+        "copyToClipboard",
+        "getClipboardText",
+        "saveTextFile",
+        "notifyAgentComplete",
+        "setActiveJobNotification",
+        "setPullToRefreshEnabled",
+        "installApkUpdateVerified",
+        "capturePhotoAndAttach",
+        "syncBotShortcuts",
+        "updateWidgetStatus",
+        "onRenderProcessGone",
+        "getNativeCapabilitiesJson",
+        "getNativePreferencesJson",
+    ):
+        assert bridge_fn in main_java, f"Missing ZothNativeBridge method: {bridge_fn}"
+
+    # Web deck registers matching Android native callbacks & capability card
+    for hook in (
+        "__zothHandleAndroidBack",
+        "__zothVoiceState",
+        "__zothVoiceResult",
+        "__zothVoiceRms",
+        "__zothReceiveShare",
+        "__zothReceiveShortcut",
+        "__zothFlushOfflineDrafts",
+        "__zothPullRefresh",
+        "__zothTtsState",
+        "__zothKeyboardAction",
+    ):
+        assert hook in app_js, f"Missing JS native callback hook: {hook}"
+
+    assert (root / "android/app/src/main/java/tech/nullai/zothbotos/DynamicShortcutHelper.java").is_file()
+    assert 'id="native-shell-card"' in index_html
+    assert 'id="voice-live-bar"' in index_html
+    assert 'id="chat-camera-btn"' in index_html
+    assert "DECK · v1.8.0" in index_html

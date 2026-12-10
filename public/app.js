@@ -4,6 +4,7 @@
   const DEFAULT_TAILSCALE_URL = 'https://zothos.tailb0828c.ts.net:8190';
   const SOLANA_TIP_ADDRESS = 'GG2eQbVh8ut1BK6j1A2tz7pSySdLpD38BgyEhGcxdXoK';
   const CHAT_STORAGE_KEY = 'zoth_bot_chat_history_v1';
+  const CHAT_DRAFT_KEY = 'zoth_bot_composer_draft_v1';
   const ACTIVE_THREAD_KEY = 'zoth_bot_active_thread_id_v1';
   const MAX_PERSISTED_MESSAGES = 60;
 
@@ -61,7 +62,10 @@
     boltSites: [],
     appVersionInfo: null,
     boltPreviewSite: null,
-    boltPreviewMode: 'desktop'
+    boltPreviewMode: 'desktop',
+    nativePrefs: {},
+    nativeCaps: null,
+    usingNativeVoice: false
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -231,6 +235,14 @@
 
   async function copyText(text, label = 'Copied to clipboard') {
     try {
+      if (window.ZothNative && typeof window.ZothNative.copyToClipboard === 'function') {
+        if (window.ZothNative.copyToClipboard(String(text ?? ''))) {
+          toast(label);
+          return;
+        }
+      }
+    } catch {}
+    try {
       await navigator.clipboard.writeText(text);
       toast(label);
     } catch {
@@ -244,6 +256,31 @@
       ta.remove();
       toast(label);
     }
+  }
+
+  function saveOrDownloadTextFile(filename, content, mimeType = 'text/markdown') {
+    try {
+      if (window.ZothNative && typeof window.ZothNative.saveTextFile === 'function') {
+        const raw = window.ZothNative.saveTextFile(filename, content, mimeType);
+        const res = raw ? JSON.parse(raw) : null;
+        if (res && res.ok) {
+          haptic('confirm');
+          toast(`Saved ${res.path || filename}`);
+          return true;
+        }
+      }
+    } catch {}
+    const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Exported ${filename}`);
+    return true;
   }
 
   function formatTime(ts) {
@@ -299,7 +336,13 @@
     if (tabName === 'convos') loadConvos();
     if (tabName === 'social') loadSocial();
     if (tabName === 'cove') loadCove();
-    if (tabName === 'system') loadSystemStatus();
+    if (tabName === 'system') {
+      loadSystemStatus();
+      renderNativeShellCard();
+    }
+    try {
+      window.ZothNative?.setPullToRefreshEnabled?.(tabName !== 'chat');
+    } catch {}
   }
 
   // --------------------------------------------------------------------------
@@ -462,12 +505,31 @@
     const bar = $('#chat-attachments');
     if (!bar) return;
     bar.classList.toggle('is-hidden', state.attachments.length === 0);
-    bar.innerHTML = state.attachments.map((att, idx) => `
-      <span class="attach-chip">
-        <span>📎 ${escapeHtml(att.name || att.filename || 'file')}</span>
-        <button type="button" data-remove-att="${idx}" aria-label="Remove attachment">×</button>
-      </span>
-    `).join('');
+    bar.innerHTML = state.attachments.map((att, idx) => {
+      const label = att.name || att.filename || 'file';
+      const url = att.url || '';
+      const isImg = Boolean(
+        url && (
+          String(att.mime || '').startsWith('image/') ||
+          /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(label)
+        )
+      );
+      if (isImg) {
+        return `
+          <span class="attach-chip attach-chip--img">
+            <img class="attach-thumb" src="${escapeHtml(url)}" alt="${escapeHtml(label)}">
+            <span>${escapeHtml(label)}</span>
+            <button type="button" data-remove-att="${idx}" aria-label="Remove attachment">×</button>
+          </span>
+        `;
+      }
+      return `
+        <span class="attach-chip">
+          <span>📎 ${escapeHtml(label)}</span>
+          <button type="button" data-remove-att="${idx}" aria-label="Remove attachment">×</button>
+        </span>
+      `;
+    }).join('');
   }
 
   async function uploadFile(file) {
@@ -740,16 +802,7 @@
     });
 
     const md = `${header.join('\n')}${body.join('\n')}`;
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `zoth-bot-chat-${stamp}.md`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`Exported zoth-bot-chat-${stamp}.md`);
+    saveOrDownloadTextFile(`zoth-bot-chat-${stamp}.md`, md, 'text/markdown');
   }
 
   function applyShareSheetParams() {
@@ -759,12 +812,17 @@
     const shareUrl = (params.get('share_url') || params.get('url') || '').trim();
     const rawTab = (params.get('tab') || '').trim().toLowerCase();
     const rawEngine = (params.get('engine') || '').trim().toLowerCase();
+    const rawBot = (params.get('bot') || '').trim();
+    const wantVoice = params.get('voice') === '1' || params.get('voice') === 'true';
     const validTabs = ['chat', 'bots', 'bolt', 'convos', 'social', 'cove', 'system'];
     const targetTab = validTabs.includes(rawTab) ? rawTab : '';
 
     const combinedParts = [shareTitle, shareText, shareUrl].filter(Boolean);
     const combined = combinedParts.join('\n\n');
 
+    if (rawBot) {
+      setActiveBotId(rawBot, false);
+    }
     if (['hermes', 'agy', 'cove'].includes(rawEngine)) {
       setEngine(rawEngine);
     }
@@ -797,32 +855,113 @@
       }
     }
 
-    if (shareTitle || shareText || shareUrl || targetTab) {
+    if (wantVoice) {
+      switchTab('chat');
+      setTimeout(() => toggleVoiceInput(true), 320);
+    }
+
+    if (shareTitle || shareText || shareUrl || targetTab || rawEngine || rawBot || wantVoice) {
       try {
         window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
       } catch {}
     }
   }
 
+  let toggleVoiceInput = () => {};
+
+  function updateVoiceRmsBars(level) {
+    const bars = $$('#voice-bars .voice-bar');
+    if (!bars.length) return;
+    const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+    const weights = [0.55, 0.9, 1.0, 0.85, 0.5];
+    bars.forEach((bar, i) => {
+      const h = Math.round(5 + clamped * weights[i % weights.length] * 15);
+      bar.style.height = `${h}px`;
+    });
+  }
+
   function initVoiceInput() {
     const btn = $('#chat-voice-btn');
     if (!btn) return;
+
+    const setVoiceState = (recording, label = '') => {
+      state.isRecordingVoice = Boolean(recording);
+      btn.classList.toggle('is-recording', state.isRecordingVoice);
+      btn.setAttribute('aria-pressed', state.isRecordingVoice ? 'true' : 'false');
+      btn.title = state.isRecordingVoice ? 'Stop voice dictation' : 'Dictate prompt with voice';
+      const liveBar = $('#voice-live-bar');
+      if (liveBar) liveBar.classList.toggle('is-hidden', !state.isRecordingVoice);
+      const liveLabel = $('#voice-live-label');
+      if (liveLabel && label) liveLabel.textContent = label;
+      if (!state.isRecordingVoice) updateVoiceRmsBars(0);
+    };
+
+    const applyVoiceTranscript = (transcript) => {
+      const input = $('#chat-input');
+      if (!input) return;
+      const combined = [state.voiceBaseText, String(transcript || '').trim()].filter(Boolean).join(' ');
+      input.value = combined;
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+      try { localStorage.setItem(CHAT_DRAFT_KEY, combined); } catch {}
+    };
+
+    // Priority 1: Native Android SpeechRecognizer bridge (works in Android WebView!)
+    const hasNativeVoice = Boolean(
+      window.ZothNative &&
+      typeof window.ZothNative.startVoiceInput === 'function' &&
+      (typeof window.ZothNative.hasNativeVoice !== 'function' || window.ZothNative.hasNativeVoice())
+    );
+
+    if (hasNativeVoice) {
+      state.usingNativeVoice = true;
+      btn.classList.remove('is-unsupported');
+      btn.title = 'Dictate prompt with Android Voice';
+
+      window.__zothVoiceState = (listening, msg) => {
+        setVoiceState(Boolean(listening), listening ? (msg || 'Listening… speak your prompt') : '');
+        if (!listening && msg && !msg.startsWith('Processing')) toast(msg);
+      };
+
+      window.__zothVoiceResult = (transcript, isFinal) => {
+        applyVoiceTranscript(transcript);
+        if (isFinal) {
+          const input = $('#chat-input');
+          state.voiceBaseText = input ? input.value.trim() : '';
+          haptic('confirm');
+        }
+      };
+
+      window.__zothVoiceRms = (level) => {
+        if (state.isRecordingVoice) updateVoiceRmsBars(level);
+      };
+
+      toggleVoiceInput = (forceStart = false) => {
+        if (state.isRecordingVoice && !forceStart) {
+          try { window.ZothNative.stopVoiceInput(); } catch {}
+          setVoiceState(false);
+        } else {
+          const input = $('#chat-input');
+          state.voiceBaseText = input ? input.value.trim() : '';
+          try { window.ZothNative.startVoiceInput(); } catch {
+            toast('Unable to start Android voice recognition');
+          }
+        }
+      };
+
+      btn.addEventListener('click', () => toggleVoiceInput(false));
+      return;
+    }
+
+    // Priority 2: Standard Web Speech API (Desktop / Mobile Chrome)
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       btn.classList.add('is-unsupported');
       btn.title = 'Voice input not supported in this browser';
-      btn.addEventListener('click', () => {
-        toast('Voice input is not supported in this browser');
-      });
+      toggleVoiceInput = () => toast('Voice input is not supported in this browser');
+      btn.addEventListener('click', () => toggleVoiceInput(false));
       return;
     }
-
-    const setVoiceState = (recording) => {
-      state.isRecordingVoice = recording;
-      btn.classList.toggle('is-recording', recording);
-      btn.setAttribute('aria-pressed', recording ? 'true' : 'false');
-      btn.title = recording ? 'Stop voice dictation' : 'Dictate prompt with voice';
-    };
 
     const rec = new SpeechRec();
     rec.continuous = true;
@@ -838,16 +977,11 @@
     };
 
     rec.onresult = (event) => {
-      const input = $('#chat-input');
-      if (!input) return;
       let transcript = '';
       for (let i = 0; i < event.results.length; i++) {
         transcript += event.results[i][0].transcript;
       }
-      const combined = [state.voiceBaseText, transcript.trim()].filter(Boolean).join(' ');
-      input.value = combined;
-      input.style.height = 'auto';
-      input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
+      applyVoiceTranscript(transcript);
     };
 
     rec.onerror = (event) => {
@@ -861,15 +995,17 @@
       setVoiceState(false);
     };
 
-    btn.addEventListener('click', () => {
-      if (state.isRecordingVoice) {
+    toggleVoiceInput = (forceStart = false) => {
+      if (state.isRecordingVoice && !forceStart) {
         try { rec.stop(); } catch {}
-      } else {
+      } else if (!state.isRecordingVoice) {
         try { rec.start(); } catch {
           toast('Unable to start microphone');
         }
       }
-    });
+    };
+
+    btn.addEventListener('click', () => toggleVoiceInput(false));
   }
 
   function handleCodeCopyClick(e) {
@@ -953,13 +1089,39 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
-  function setStreamingUi(isStreaming) {
+  function setStreamingUi(isStreaming, promptLabel = '') {
     $('#chat-stop-btn')?.classList.toggle('is-hidden', !isStreaming);
     const sendBtn = $('#chat-send-btn');
     if (sendBtn) sendBtn.disabled = isStreaming;
     try {
       window.ZothNative?.setKeepScreenOn?.(Boolean(isStreaming));
+      window.ZothNative?.setActiveJobNotification?.(
+        Boolean(isStreaming),
+        state.engine || 'agent',
+        promptLabel ? String(promptLabel).slice(0, 80) : ''
+      );
     } catch {}
+  }
+
+  function handleAssistantCompletion(assistantMsg, isError = false) {
+    if (!assistantMsg) return;
+    const engLabel = (assistantMsg.engine || state.engine || 'agent').toUpperCase();
+    const preview = String(assistantMsg.text || '')
+      .replace(/```[\s\S]*?```/g, '[code]')
+      .replace(/[*#`_>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260);
+    try {
+      window.ZothNative?.notifyAgentComplete?.(
+        isError ? `${engLabel} run failed` : `${engLabel} reply ready`,
+        preview || 'Tap to view response in Zoth Bot OS.',
+        'chat'
+      );
+    } catch {}
+    if (!isError && state.nativePrefs?.auto_read_replies && preview) {
+      speakReplyText(assistantMsg.id, assistantMsg.text, null);
+    }
   }
 
   async function stopActiveChat() {
@@ -1003,7 +1165,7 @@
     saveChatHistory();
     syncActiveThread();
     renderChatFeed();
-    setStreamingUi(true);
+    setStreamingUi(true, trimmed);
 
     try {
       const resolvedProvider = state.engine === 'hermes'
@@ -1053,6 +1215,7 @@
         syncActiveThread();
         updateStreamingNode(assistantMsg);
         setStreamingUi(false);
+        handleAssistantCompletion(assistantMsg, false);
         return;
       }
 
@@ -1090,6 +1253,7 @@
           syncActiveThread();
           updateStreamingNode(assistantMsg);
           stopActiveChat();
+          handleAssistantCompletion(assistantMsg, true);
           return;
         }
 
@@ -1102,6 +1266,7 @@
           syncActiveThread();
           updateStreamingNode(assistantMsg);
           stopActiveChat();
+          handleAssistantCompletion(assistantMsg, false);
           return;
         }
 
@@ -1128,6 +1293,7 @@
             syncActiveThread();
             updateStreamingNode(assistantMsg);
             stopActiveChat();
+            handleAssistantCompletion(assistantMsg, false);
           }
         });
       });
@@ -2096,6 +2262,9 @@
       $('#mobile-status-dot')?.classList.toggle('is-ok', allGood);
       const railText = $('#rail-status-text');
       if (railText) railText.textContent = `${onlineCount}/${daemons.length} daemons live`;
+      try {
+        window.ZothNative?.updateWidgetStatus?.(`${onlineCount}/${daemons.length} LIVE`);
+      } catch {}
       const fleetPill = $('#fleet-online-pill');
       if (fleetPill) fleetPill.textContent = `${onlineCount}/${daemons.length} ONLINE`;
 
@@ -2863,22 +3032,8 @@
     $('#convo-thread-body')?.addEventListener('click', handleCodeCopyClick);
 
     // Mobile Deck Drawer toggle, Slash Command Bottom Sheet, Scroll Pill & Swipe Gestures
-    $('#mobile-deck-toggle')?.addEventListener('click', () => {
-      const drawer = $('#chat-deck-drawer');
-      const btn = $('#mobile-deck-toggle');
-      if (!drawer || !btn) return;
-      const open = drawer.classList.toggle('is-open');
-      btn.classList.toggle('is-open', open);
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      haptic('tap');
-    });
-    $('#mobile-status-chip')?.addEventListener('click', () => {
-      const order = ['hermes', 'agy', 'cove'];
-      const next = order[(order.indexOf(state.engine) + 1) % order.length];
-      setEngine(next);
-      switchTab('chat');
-      toast(`Engine: ${next.toUpperCase()}`);
-    });
+    $('#mobile-deck-toggle')?.addEventListener('click', () => toggleMobileDeckDrawer());
+    $('#mobile-status-chip')?.addEventListener('click', () => cycleActiveEngine());
     $('#chat-slash-btn')?.addEventListener('click', openSlashSheet);
     $('#slash-sheet-close')?.addEventListener('click', closeSlashSheet);
     $('#slash-sheet-backdrop')?.addEventListener('click', (e) => {
@@ -2913,8 +3068,21 @@
       e.currentTarget.setAttribute('aria-pressed', state.agySandbox ? 'true' : 'false');
     });
 
-    // Voice-to-text mic button
+    // Voice-to-text mic button + live equalizer bar actions + direct native camera snap
     initVoiceInput();
+    $('#voice-bar-stop')?.addEventListener('click', () => toggleVoiceInput(false));
+    $('#voice-bar-send')?.addEventListener('click', () => {
+      if (state.isRecordingVoice) toggleVoiceInput(false);
+      $('#chat-form')?.requestSubmit();
+    });
+    const camBtn = $('#chat-camera-btn');
+    if (camBtn && window.ZothNative && typeof window.ZothNative.capturePhotoAndAttach === 'function') {
+      camBtn.classList.remove('is-hidden');
+      camBtn.addEventListener('click', () => {
+        haptic('tap');
+        window.ZothNative.capturePhotoAndAttach();
+      });
+    }
 
     // Quick prompt chips
     $$('.quick-chip').forEach((btn) => {
@@ -2959,25 +3127,71 @@
     });
     chatInput?.addEventListener('input', () => {
       chatInput.style.height = 'auto';
-      chatInput.style.height = `${Math.min(chatInput.scrollHeight, 150)}px`;
+      chatInput.style.height = `${Math.min(chatInput.scrollHeight, 140)}px`;
+      try { localStorage.setItem(CHAT_DRAFT_KEY, chatInput.value); } catch {}
     });
+    // Restore unsent composer draft after reload/app switch
+    try {
+      const savedDraft = localStorage.getItem(CHAT_DRAFT_KEY);
+      if (savedDraft && chatInput && !chatInput.value) {
+        chatInput.value = savedDraft;
+        chatInput.style.height = 'auto';
+        chatInput.style.height = `${Math.min(chatInput.scrollHeight, 140)}px`;
+      }
+    } catch {}
 
-    // Global Cmd+K / Ctrl+K quick focus on active tab's primary input
+    // Global hardware / Bluetooth keyboard shortcuts (Ctrl+K, Ctrl+1..7, Ctrl+N, Ctrl+B, Ctrl+Shift+M/E, Esc)
     document.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        const targetMap = {
-          chat: '#chat-input',
-          convos: '#convo-search',
-          social: '#x-direct-text',
-          cove: '#cove-search-input',
-          system: '#comfy-prompt-input'
-        };
-        const el = $(targetMap[state.tab] || '#chat-input');
-        if (el) {
-          el.focus();
-          if (typeof el.select === 'function' && el.tagName === 'INPUT') el.select();
+      if (e.key === 'Escape') {
+        if (handleAndroidBack()) {
+          e.preventDefault();
+          return;
         }
+        if (state.activeJobId) {
+          stopActiveChat();
+          toast('Generation stopped');
+          e.preventDefault();
+        }
+        return;
+      }
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'k' || key === '/') {
+        e.preventDefault();
+        const bd = $('#slash-sheet-backdrop');
+        if (bd && !bd.classList.contains('is-hidden')) {
+          closeSlashSheet();
+        } else {
+          openSlashSheet();
+        }
+        return;
+      }
+      const tabNums = { '1': 'chat', '2': 'bots', '3': 'bolt', '4': 'convos', '5': 'social', '6': 'cove', '7': 'system' };
+      if (tabNums[key]) {
+        e.preventDefault();
+        switchTab(tabNums[key]);
+        return;
+      }
+      if (key === 'n' && !e.shiftKey) {
+        e.preventDefault();
+        switchTab('chat');
+        startNewThread(false);
+        return;
+      }
+      if (key === 'b' && !e.shiftKey) {
+        e.preventDefault();
+        toggleMobileDeckDrawer();
+        return;
+      }
+      if (key === 'm' && e.shiftKey) {
+        e.preventDefault();
+        switchTab('chat');
+        toggleVoiceInput(false);
+        return;
+      }
+      if (key === 'e' && e.shiftKey) {
+        e.preventDefault();
+        cycleActiveEngine();
       }
     });
 
@@ -2986,6 +3200,7 @@
       const val = chatInput.value;
       chatInput.value = '';
       chatInput.style.height = 'auto';
+      try { localStorage.removeItem(CHAT_DRAFT_KEY); } catch {}
       sendChatMessage(val);
     });
 
@@ -3282,13 +3497,26 @@
       if (btn) switchTab(btn.dataset.launchTab);
     });
 
-    // In-App OTA Self-Update & Signal Quick Notify
+    // In-App OTA Self-Update, Native Shell Controls & Signal Quick Notify
     $('#app-update-now-btn')?.addEventListener('click', triggerInAppUpdate);
     $('#banner-update-now-btn')?.addEventListener('click', triggerInAppUpdate);
     $('#banner-update-dismiss')?.addEventListener('click', () => $('#app-update-banner')?.classList.add('is-hidden'));
     $('#app-check-update-btn')?.addEventListener('click', () => checkAppUpdate(true));
     $('#app-rebuild-apk-btn')?.addEventListener('click', () => runHostAppUpdate('rebuild-apk'));
     $('#app-restart-service-btn')?.addEventListener('click', () => runHostAppUpdate('restart-service'));
+    $('#native-open-settings-btn')?.addEventListener('click', () => {
+      haptic('tap');
+      window.ZothNative?.openSettings?.();
+    });
+    $('#native-req-notif-btn')?.addEventListener('click', () => {
+      haptic('tap');
+      window.ZothNative?.requestNotificationPermission?.();
+      setTimeout(renderNativeShellCard, 800);
+    });
+    $('#native-open-tailscale-btn')?.addEventListener('click', () => {
+      haptic('tap');
+      window.ZothNative?.openTailscaleApp?.();
+    });
     $('#signal-notify-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       submitSignalNotify();
@@ -3481,6 +3709,9 @@
       });
       state.autoBotEnabled = Boolean(res.auto_bot_enabled);
       renderChatBotBar();
+      try {
+        window.ZothNative?.syncBotShortcuts?.(JSON.stringify(state.bots.slice(0, 4)));
+      } catch {}
       toast(`Auto-Bot ${state.autoBotEnabled ? 'enabled' : 'paused'}`);
     } catch (err) {
       toast(`Failed to update Auto-Bot: ${err.message}`);
@@ -3496,6 +3727,9 @@
         state.activeBotId = '';
       }
       renderChatBotBar();
+      try {
+        window.ZothNative?.syncBotShortcuts?.(JSON.stringify(state.bots.slice(0, 4)));
+      } catch {}
       const countEl = $('#bots-count');
       if (countEl) countEl.textContent = String(state.bots.length);
 
@@ -4031,6 +4265,13 @@
     const info = state.appVersionInfo;
     const isNative = Boolean(window.ZothNative);
 
+    if (isNative && info?.apk_url && typeof window.ZothNative.installApkUpdateVerified === 'function') {
+      window.__zothUpdateProgress(6, `Starting verified OTA download for v${info.apk_version}…`);
+      window.ZothNative.installApkUpdateVerified(info.apk_url, info.apk_sha256_short || '');
+      toast(`Downloading Zoth Bot OS v${info.apk_version} APK…`);
+      return;
+    }
+
     if (isNative && typeof window.ZothNative.installApkUpdate === 'function' && info?.apk_url) {
       window.__zothUpdateProgress(6, `Starting OTA download for v${info.apk_version}…`);
       window.ZothNative.installApkUpdate(info.apk_url);
@@ -4118,8 +4359,16 @@
 
   let speakingMsgId = null;
 
+  function resetSpeakButtonLabels(activeId = null) {
+    $$('[data-msg-speak]').forEach((btn) => {
+      const isThis = activeId && btn.dataset.msgSpeak === activeId;
+      btn.textContent = isThis ? '■ Stop' : '🔊 Listen';
+    });
+  }
+
   function stopSpeakingNow() {
     speakingMsgId = null;
+    resetSpeakButtonLabels(null);
     try { window.ZothNative?.stopSpeaking?.(); } catch {}
     try { window.speechSynthesis?.cancel?.(); } catch {}
   }
@@ -4127,14 +4376,18 @@
   function speakReplyText(msgId, text, btnEl) {
     if (speakingMsgId === msgId) {
       stopSpeakingNow();
-      if (btnEl) btnEl.textContent = '🔊 Listen';
       return;
     }
     stopSpeakingNow();
     speakingMsgId = msgId;
     const plain = String(text || '').replace(/```[\s\S]*?```/g, ' code block ').replace(/[*#`_>]/g, ' ').replace(/\s+/g, ' ').trim();
+    resetSpeakButtonLabels(msgId);
     if (btnEl) btnEl.textContent = '■ Stop';
     haptic('tap');
+    if (window.ZothNative && typeof window.ZothNative.speakWithId === 'function') {
+      window.ZothNative.speakWithId(plain, String(msgId || 'zoth_reply'));
+      return;
+    }
     if (window.ZothNative && typeof window.ZothNative.speak === 'function') {
       window.ZothNative.speak(plain);
       return;
@@ -4142,19 +4395,29 @@
     if ('speechSynthesis' in window) {
       const u = new SpeechSynthesisUtterance(plain.slice(0, 2800));
       u.onend = () => {
-        if (speakingMsgId === msgId) speakingMsgId = null;
-        if (btnEl) btnEl.textContent = '🔊 Listen';
+        if (speakingMsgId === msgId) {
+          speakingMsgId = null;
+          resetSpeakButtonLabels(null);
+        }
       };
       window.speechSynthesis.speak(u);
     } else {
       toast('Read-aloud unavailable on this browser');
-      if (btnEl) btnEl.textContent = '🔊 Listen';
+      resetSpeakButtonLabels(null);
     }
   }
 
   function openSlashSheet() {
     const bd = $('#slash-sheet-backdrop');
     if (!bd) return;
+    const nativeChip = $('#slash-native-settings-chip');
+    if (nativeChip) {
+      nativeChip.classList.toggle('is-hidden', !(window.ZothNative && typeof window.ZothNative.openSettings === 'function'));
+    }
+    const camChip = $('#slash-camera-snap-chip');
+    if (camChip) {
+      camChip.classList.toggle('is-hidden', !(window.ZothNative && typeof window.ZothNative.capturePhotoAndAttach === 'function'));
+    }
     const botsGrid = $('#slash-bots-grid');
     if (botsGrid) {
       const items = ['<button type="button" class="slash-chip" data-slash-bot="">Global Deck (Auto-Bot)</button>'];
@@ -4216,7 +4479,281 @@
       checkAppUpdate(true);
     } else if (act === 'new-thread') {
       startNewThread(false);
+    } else if (act === 'paste-clipboard') {
+      pasteClipboardIntoChat();
+    } else if (act === 'read-last') {
+      const lastAsst = [...state.messages].reverse().find((m) => m.role !== 'user' && m.text);
+      if (!lastAsst) return toast('No assistant reply to read yet');
+      speakReplyText(lastAsst.id, lastAsst.text, null);
+    } else if (act === 'snap-photo') {
+      window.ZothNative?.capturePhotoAndAttach?.();
+    } else if (act === 'native-settings') {
+      window.ZothNative?.openSettings?.();
     }
+  }
+
+  async function pasteClipboardIntoChat() {
+    let text = '';
+    try {
+      if (window.ZothNative && typeof window.ZothNative.getClipboardText === 'function') {
+        text = String(window.ZothNative.getClipboardText() || '');
+      } else if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        text = await navigator.clipboard.readText();
+      }
+    } catch {}
+    if (!text.trim()) {
+      toast('Clipboard is empty or unreadable');
+      return;
+    }
+    switchTab('chat');
+    const input = $('#chat-input');
+    if (input) {
+      input.value = [input.value.trim(), text.trim()].filter(Boolean).join('\n');
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
+      input.focus();
+      toast('Pasted clipboard into Chat');
+    }
+  }
+
+  function toggleMobileDeckDrawer(forceState = null) {
+    const drawer = $('#chat-deck-drawer');
+    const btn = $('#mobile-deck-toggle');
+    if (!drawer || !btn) return false;
+    const open = forceState === null ? drawer.classList.toggle('is-open') : (drawer.classList.toggle('is-open', Boolean(forceState)), Boolean(forceState));
+    btn.classList.toggle('is-open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    haptic('tap');
+    return open;
+  }
+
+  function cycleActiveEngine() {
+    const order = ['hermes', 'agy', 'cove'];
+    const next = order[(order.indexOf(state.engine) + 1) % order.length];
+    setEngine(next);
+    switchTab('chat');
+    toast(`Engine: ${next.toUpperCase()}`);
+  }
+
+  function handleAndroidBack() {
+    const slash = $('#slash-sheet-backdrop');
+    if (slash && !slash.classList.contains('is-hidden')) {
+      closeSlashSheet();
+      return true;
+    }
+    const boltPrev = $('#bolt-inline-preview-card');
+    if (boltPrev && !boltPrev.classList.contains('is-hidden')) {
+      boltPrev.classList.add('is-hidden');
+      return true;
+    }
+    const botCreate = $('#bot-create-card');
+    if (botCreate && !botCreate.classList.contains('is-hidden')) {
+      botCreate.classList.add('is-hidden');
+      return true;
+    }
+    const botScan = $('#bots-scan-card');
+    if (botScan && !botScan.classList.contains('is-hidden')) {
+      botScan.classList.add('is-hidden');
+      return true;
+    }
+    const deck = $('#chat-deck-drawer');
+    if (deck && deck.classList.contains('is-open')) {
+      toggleMobileDeckDrawer(false);
+      return true;
+    }
+    if (state.tab !== 'chat') {
+      switchTab('chat');
+      return true;
+    }
+    return false;
+  }
+
+  function loadNativeShellState() {
+    if (!window.ZothNative) return;
+    try {
+      if (typeof window.ZothNative.getNativePreferencesJson === 'function') {
+        state.nativePrefs = JSON.parse(window.ZothNative.getNativePreferencesJson() || '{}');
+      }
+      if (typeof window.ZothNative.getNativeCapabilitiesJson === 'function') {
+        state.nativeCaps = JSON.parse(window.ZothNative.getNativeCapabilitiesJson() || '{}');
+      }
+    } catch {}
+    renderNativeShellCard();
+  }
+
+  function renderNativeShellCard() {
+    const pill = $('#native-shell-pill');
+    const meta = $('#native-shell-meta');
+    const actions = $('#native-shell-actions');
+    const tsBtn = $('#native-open-tailscale-btn');
+    const notifBtn = $('#native-req-notif-btn');
+    const isNative = Boolean(window.ZothNative);
+
+    if (!isNative) {
+      if (pill) {
+        pill.textContent = 'WEB MODE';
+        pill.className = 'status-pill';
+      }
+      if (actions) actions.classList.add('is-hidden');
+      return;
+    }
+
+    let caps = state.nativeCaps;
+    try {
+      if (typeof window.ZothNative.getNativeCapabilitiesJson === 'function') {
+        caps = JSON.parse(window.ZothNative.getNativeCapabilitiesJson() || '{}');
+        state.nativeCaps = caps;
+      }
+    } catch {}
+    caps = caps || {};
+
+    if (pill) {
+      pill.textContent = `APK v${caps.version || window.ZothNative.getAppVersion?.() || '1.8.0'}`;
+      pill.className = 'status-pill is-ok';
+    }
+    if (meta) {
+      meta.innerHTML = [
+        `<span>Android <strong>${escapeHtml(caps.android_release || 'Native')}</strong> (API ${escapeHtml(String(caps.android_sdk || '—'))})</span>`,
+        `<span>WebView <strong>${escapeHtml(caps.webview_version || 'System')}</strong></span>`,
+        `<span>Network: <strong>${escapeHtml(caps.transport || 'Online')}</strong> · VPN: <strong>${caps.vpn_active ? 'ACTIVE' : 'OFF'}</strong></span>`
+      ].join('');
+    }
+    $$('#native-cap-grid [data-cap]').forEach((chip) => {
+      const key = chip.dataset.cap;
+      chip.classList.toggle('is-on', Boolean(caps[key]));
+    });
+    if (actions) actions.classList.remove('is-hidden');
+    if (tsBtn) tsBtn.classList.toggle('is-hidden', !caps.tailscale_installed);
+    if (notifBtn) notifBtn.classList.toggle('is-hidden', Boolean(caps.notifications_permitted));
+  }
+
+  function initAndroidNativeBridgeHooks() {
+    window.__zothHandleAndroidBack = handleAndroidBack;
+
+    window.__zothTtsState = (speaking, utteranceId) => {
+      if (!speaking) {
+        if (!utteranceId || speakingMsgId === utteranceId) {
+          speakingMsgId = null;
+          resetSpeakButtonLabels(null);
+        }
+      } else if (utteranceId) {
+        speakingMsgId = utteranceId;
+        resetSpeakButtonLabels(utteranceId);
+      }
+    };
+
+    window.__zothReceiveShortcut = (tab, engine, startVoice, botId) => {
+      if (botId) {
+        setActiveBotId(String(botId), false);
+      }
+      if (engine && ['hermes', 'agy', 'cove'].includes(String(engine).toLowerCase())) {
+        setEngine(String(engine).toLowerCase());
+      }
+      if (tab && ['chat', 'bots', 'bolt', 'convos', 'social', 'cove', 'system'].includes(String(tab).toLowerCase())) {
+        switchTab(String(tab).toLowerCase());
+      }
+      if (startVoice) {
+        switchTab('chat');
+        setTimeout(() => toggleVoiceInput(true), 220);
+      }
+    };
+
+    window.__zothFlushOfflineDrafts = (drafts) => {
+      if (!Array.isArray(drafts) || !drafts.length) return;
+      switchTab('chat');
+      const input = $('#chat-input');
+      const joined = drafts.map((d) => String(d || '').trim()).filter(Boolean).join('\n\n');
+      if (input && joined) {
+        input.value = [input.value.trim(), joined].filter(Boolean).join('\n\n');
+        input.style.height = 'auto';
+        input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+        try { localStorage.setItem(CHAT_DRAFT_KEY, input.value); } catch {}
+        input.focus();
+      }
+      haptic('confirm');
+      toast(`Loaded ${drafts.length} offline queued draft(s) — ready to send`);
+    };
+
+    window.__zothReceiveShare = (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      switchTab('chat');
+      const files = Array.isArray(payload.files) ? payload.files : [];
+      if (files.length) {
+        files.forEach((f) => {
+          state.attachments.push({
+            name: f.name || f.filename || 'shared-file',
+            filename: f.filename || f.name,
+            path: f.path || '',
+            url: f.url || '',
+            size: f.size || 0
+          });
+        });
+        renderAttachmentsBar();
+      }
+      const combined = [payload.title, payload.text].map((s) => String(s || '').trim()).filter(Boolean).join('\n\n');
+      if (combined) {
+        const input = $('#chat-input');
+        if (input) {
+          input.value = [input.value.trim(), combined].filter(Boolean).join('\n\n');
+          input.style.height = 'auto';
+          input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
+          input.focus();
+        }
+      }
+      haptic('confirm');
+      if (files.length) {
+        toast(`Attached ${files.length} shared file(s) — ready to send`);
+      } else if (combined) {
+        toast('Shared text ready in Chat');
+      }
+    };
+
+    window.__zothPullRefresh = () => {
+      if (state.tab === 'bots') loadBots();
+      else if (state.tab === 'bolt') loadBolt();
+      else if (state.tab === 'convos') loadConvos();
+      else if (state.tab === 'social') loadSocial();
+      else if (state.tab === 'cove') loadCove();
+      else if (state.tab === 'system') {
+        loadSystemStatus();
+        checkAppUpdate(false);
+        renderNativeShellCard();
+      } else {
+        loadModels(true);
+      }
+    };
+
+    window.__zothKeyboardAction = (action) => {
+      const act = String(action || '');
+      if (act === 'slash-palette') {
+        const bd = $('#slash-sheet-backdrop');
+        if (bd && !bd.classList.contains('is-hidden')) closeSlashSheet();
+        else openSlashSheet();
+      } else if (act.startsWith('tab:')) {
+        switchTab(act.slice(4));
+      } else if (act === 'new-thread') {
+        switchTab('chat');
+        startNewThread(false);
+      } else if (act === 'toggle-deck') {
+        toggleMobileDeckDrawer();
+      } else if (act === 'toggle-voice') {
+        switchTab('chat');
+        toggleVoiceInput(false);
+      } else if (act === 'cycle-engine') {
+        cycleActiveEngine();
+      }
+    };
+
+    window.__zothNativePrefsUpdated = (prefs) => {
+      if (prefs && typeof prefs === 'object') {
+        state.nativePrefs = prefs;
+        renderNativeShellCard();
+      }
+    };
+
+    window.__zothCheckOtaFromNative = () => {
+      checkAppUpdate(true);
+    };
   }
 
   function initMobileGestures() {
@@ -4371,16 +4908,7 @@
     (b.memories || []).forEach((m) => {
       lines.push(`- ${m.pinned ? '**[PIN]** ' : ''}(${m.kind || 'fact'}) ${m.content || ''}`);
     });
-    const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${b.id}-briefing.md`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`Exported ${b.id}-briefing.md`);
+    saveOrDownloadTextFile(`${b.id}-briefing.md`, `${lines.join('\n')}\n`, 'text/markdown');
   }
 
   async function promoteSelectedConvoToBot() {
@@ -4411,7 +4939,7 @@
   async function draftXPostWithAgy() {
     const inp = $('#x-direct-text');
     const btn = $('#x-direct-ai-draft-btn');
-    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v1.6.0 with all 27 Antigravity models, Local Business 1-Shot Netlify sites, and 1-tap Android OTA updates';
+    const seed = (inp?.value || '').trim() || 'Shipping Zoth Bot OS v1.8.0 with native Android voice dictation, Home Screen command widget, Quick Settings tile, and verified 1-tap OTA updates';
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Drafting…';
@@ -4562,9 +5090,11 @@
     if (navigator.userAgent.includes('ZothBotOS-Android') || Boolean(window.ZothNative)) {
       document.body.classList.add('is-android-shell');
     }
+    initAndroidNativeBridgeHooks();
     applyTheme(state.theme);
     restoreChatHistory();
     bindEvents();
+    loadNativeShellState();
     setEngine(state.engine || 'hermes');
     renderChatFeed();
     renderQrCode('#tailscale-qr', state.tailscaleUrl);

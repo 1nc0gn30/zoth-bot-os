@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
+        android:shortcutId="voice_prompt"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_voice_short"
+        android:shortcutLongLabel="@string/shortcut_voice_long">
+        <intent
+            android:action="tech.nullai.zothbotos.SHORTCUT"
+            android:targetPackage="tech.nullai.zothbotos"
+            android:targetClass="tech.nullai.zothbotos.MainActivity">
+            <extra android:name="tab" android:value="chat" />
+            <extra android:name="voice" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
         android:shortcutId="new_agy_chat"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"
@@ -25,19 +39,6 @@
             android:targetPackage="tech.nullai.zothbotos"
             android:targetClass="tech.nullai.zothbotos.MainActivity">
             <extra android:name="tab" android:value="bolt" />
-        </intent>
-    </shortcut>
-    <shortcut
-        android:shortcutId="project_bots"
-        android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="@string/shortcut_bots_short"
-        android:shortcutLongLabel="@string/shortcut_bots_long">
-        <intent
-            android:action="tech.nullai.zothbotos.SHORTCUT"
-            android:targetPackage="tech.nullai.zothbotos"
-            android:targetClass="tech.nullai.zothbotos.MainActivity">
-            <extra android:name="tab" android:value="bots" />
         </intent>
     </shortcut>
     <shortcut

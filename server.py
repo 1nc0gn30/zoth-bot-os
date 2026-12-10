@@ -40,8 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.7.0"
-APK_VERSION_CODE = 9
+VERSION = "1.8.0"
+APK_VERSION_CODE = 10
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -443,11 +443,11 @@ def _build_app_version_info() -> dict[str, Any]:
         "git_commit": git_commit,
         "git_subject": git_subject,
         "changelog": [
-            "Mobile-first collapsible Deck Controls drawer (gives >75% screen space to conversation feed)",
-            "Mobile Slash Command & Frontier Model Quick-Switch bottom sheet (/)",
-            "Android native Haptics, Share Sheet, Text-to-Speech Read-Aloud, Keep-Screen-On during streaming, Dynamic Light/Dark System Bars & Home-Screen App Shortcuts",
-            "Horizontal swipe tab navigation + floating Jump-to-Latest pill + foreground auto-refresh",
-            "All 27+ AGY models, conflict-free AGY streaming, and 1-tap Android OTA self-updater",
+            "Native Android Voice Dictation via SpeechRecognizer + RecognizerIntent fallback with live RMS equalizer bar",
+            "Full Android Media Share Sheet (ACTION_SEND / ACTION_SEND_MULTIPLE) + 1-Tap Camera Snap & image thumbnail previews",
+            "Obsidian & Gold Android Home Screen Command Bar Widget (live fleet status) + Quick Settings Shade Tile + Dynamic Project Bot Shortcuts",
+            "Native Settings & Diagnostics Control Center (live /health RTT ping, Tailnet/Local presets, TTS speech rate, Device PIN/Biometric lock, 1-tap Open Tailscale)",
+            "Offline Prompt Draft Queue, WebView Renderer Crash Recovery, Background Agent Completion Alerts, 2-row Mobile Composer, JS-aware Back stack, Safe Pull-to-Refresh, Native Downloads/Clipboard, SHA-256 OTA & Bluetooth Keyboard shortcuts",
         ],
         "timestamp": time.time(),
     }
