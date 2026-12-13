@@ -442,6 +442,7 @@ def test_system_action_rejects_unknown(live_server: str) -> None:
     assert d1["error"] == "unknown_action"
     assert set(d1["allowed_actions"]) == {
         "sync-vault",
+        "restart-autobot",
         "restart-bolt",
         "restart-orchestrator",
         "restart-studio",
@@ -557,7 +558,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     assert data["ok"] is True
     assert data["version"] == "2.2.0"
     ids = {m["id"] for m in data["macros"]}
-    assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary"}
+    assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary", "autobot-governor"}
 
 
 def test_macros_run_fleet_health_and_comfy(live_server: str) -> None:
@@ -623,6 +624,7 @@ def test_macros_run_rejects_unknown(live_server: str) -> None:
         "comfy-status",
         "bolt-status",
         "bots-summary",
+        "autobot-governor",
     }
 
     st2, d2 = _http_json(live_server, "/api/macros/run", method="POST", body={})
@@ -1091,4 +1093,116 @@ def test_android_v210_native_shell_contract_and_web_hooks() -> None:
     assert 'id="threads-sheet-backdrop"' in index_html
     assert 'id="media-lightbox-backdrop"' in index_html
     assert 'id="active-jobs-bar"' in index_html
-    assert "DECK · v2.1.0" in index_html
+    assert 'id="autobot-governor-card"' in index_html
+    assert "loadAutoBotGovernor" in app_js
+    assert "DECK · v2.2.0" in index_html
+    assert "zoth-bot-os-v2.2.0.apk" in index_html
+
+
+def test_autobot_governor_bridge_endpoints_macro_logs_and_offline_fallback(
+    live_server: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. System status probes zoth-autobot (:8192) and allowlisted logs include zoth-autobot
+    st_sys, sys_data = _http_json(live_server, "/api/system/status")
+    assert st_sys == 200
+    assert any(s["id"] == "zoth-autobot" and s["port"] == 8192 for s in sys_data["services"])
+
+    st_log, log_data = _http_json(live_server, "/api/system/logs?unit=zoth-autobot&lines=20")
+    assert st_log == 200 and log_data["ok"] is True and log_data["unit"] == "zoth-autobot"
+
+    # 2. Test-mode /api/autobot/overview + top_sessions + Muse/handoff visibility
+    st_ov, ov = _http_json(live_server, "/api/autobot/overview?refresh=1")
+    assert st_ov == 200 and ov["ok"] is True and ov["online"] is True
+    assert ov["summary"]["muse_sessions"] >= 1
+    assert ov["summary"]["cross_agent_handoffs"] >= 1
+    assert isinstance(ov.get("top_sessions"), list) and len(ov["top_sessions"]) >= 1
+
+    # 3. Mode switching (/api/autobot/policy) + validation
+    st_pol, pol = _http_json(live_server, "/api/autobot/policy", method="POST", body={"mode": "autonomous"})
+    assert st_pol == 200 and pol["ok"] is True and pol["policy"]["mode"] == "autonomous"
+    st_bad_pol, bad_pol = _http_json(live_server, "/api/autobot/policy", method="POST", body={"mode": "turbo"})
+    assert st_bad_pol == 400 and bad_pol["error"] == "invalid_mode"
+    _http_json(live_server, "/api/autobot/policy", method="POST", body={"mode": "copilot"})
+
+    # 4. Forge & calibration feedback endpoints
+    st_fg, fg = _http_json(live_server, "/api/autobot/forge", method="POST", body={"session_id": "muse:test-emberfall"})
+    assert st_fg == 200 and fg["ok"] is True and fg["bot"]["id"] == "emberfall-vr"
+    st_fg_bad, _ = _http_json(live_server, "/api/autobot/forge", method="POST", body={})
+    assert st_fg_bad == 400
+
+    st_fb, fb = _http_json(live_server, "/api/autobot/feedback", method="POST", body={"feedback_type": "dismiss_overbot", "entity": "emberfall-vr"})
+    assert st_fb == 200 and fb["ok"] is True
+
+    # 5. Quick macro autobot-governor
+    st_m, mdata = _http_json(live_server, "/api/macros/run", method="POST", body={"id": "autobot-governor"})
+    assert st_m == 200 and mdata["ok"] is True and mdata["macro_id"] == "autobot-governor"
+    assert "Muse" in mdata["summary"]
+
+    # 6. Offline fallback when pointing ZOTH_AUTOBOT_URL at an unused local port
+    monkeypatch.setenv("ZOTH_AUTOBOT_URL", "http://127.0.0.1:1")
+    st_off, off = _http_json(live_server, "/api/autobot/overview")
+    assert st_off == 200 and off["ok"] is False and off["online"] is False
+    assert off["error"] == "autobot_unreachable"
+
+
+def test_autobot_cross_agent_handoff_eta_timeline_and_unify_action(
+    live_server: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ZOTH_BOT_REGISTRY_FILE", str(tmp_path / "handoff_bots.json"))
+
+    # 1. Overview exposes enriched Cross-Agent Handoffs with ETA pills & per-runtime telemetry
+    st_ov, ov = _http_json(live_server, "/api/autobot/overview?refresh=1")
+    assert st_ov == 200 and ov["ok"] is True and ov["version"] == "2.3.0"
+    assert isinstance(ov.get("handoffs"), list) and len(ov["handoffs"]) >= 1
+    ho = ov["handoffs"][0]
+    assert ho["entity"] == "emberfall-vr"
+    assert set(ho["runtimes"]) == {"agy", "hermes", "muse"}
+    assert ho["min_eta_minutes"] == 14.5
+    assert ho["urgency"] == "WARNING"
+    assert ho["unify_action"] == "FORGE_BOT"
+    assert isinstance(ho.get("sessions"), list) and len(ho["sessions"]) == 3
+
+    # 2. Timeline proxy returns per-runtime burn & ETA data
+    st_tl, tl = _http_json(live_server, "/api/autobot/timeline")
+    assert st_tl == 200 and tl["ok"] is True and tl["fleet_burn_tok_per_min"] > 0
+    assert len(tl["runtimes"]) == 3
+
+    # 3. Unify rejects empty payload cleanly
+    st_bad, bad = _http_json(live_server, "/api/autobot/handoffs/unify", method="POST", body={})
+    assert st_bad == 400 and bad["ok"] is False and bad["error"] == "handoff_target_required"
+
+    # 4. 1-click Unify into Shared Project Bot creates/evolves bot + pins cross-agent handoff memory
+    st_u, unified = _http_json(
+        live_server,
+        "/api/autobot/handoffs/unify",
+        method="POST",
+        body={
+            "entity": ho["entity"],
+            "name": ho["name"],
+            "top_session_id": ho["top_session_id"],
+            "runtimes": ho["runtimes"],
+            "action": ho["unify_action"],
+            "min_eta_minutes": ho["min_eta_minutes"],
+            "max_context_fill_pct": ho["max_context_fill_pct"],
+        },
+    )
+    assert st_u == 200 and unified["ok"] is True and unified["unified"] is True
+    assert unified["bot"]["id"] == "emberfall-vr"
+    assert unified["bot"]["memory_tag"] == "bot:emberfall-vr"
+    assert unified["handoff_memory"]["pinned"] is True
+    assert "AGY ↔ HERMES ↔ MUSE" in unified["handoff_memory"]["content"]
+
+    # Confirm persisted in Project Bots registry with pinned memory
+    st_m, mems = _http_json(live_server, "/api/bots/emberfall-vr/memories")
+    assert st_m == 200 and any(m["source"] == "autobot-handoff" and m["pinned"] is True for m in mems["memories"])
+
+    # 5. UI surface hooks exist in 02 Project Bots tab
+    index_html = (REPO_ROOT / "public/index.html").read_text(encoding="utf-8")
+    app_js = (REPO_ROOT / "public/app.js").read_text(encoding="utf-8")
+    assert 'id="autobot-handoffs-list"' in index_html
+    assert "renderAutoBotHandoffs" in app_js
+    assert "unifyCrossAgentHandoff" in app_js
+    assert "/api/autobot/handoffs/unify" in app_js

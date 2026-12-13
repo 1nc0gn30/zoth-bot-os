@@ -420,7 +420,10 @@
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
 
-    if (tabName === 'bots') loadBots();
+    if (tabName === 'bots') {
+      loadBots();
+      loadAutoBotGovernor(false);
+    }
     if (tabName === 'bolt') loadBolt();
     if (tabName === 'convos') loadConvos();
     if (tabName === 'social') loadSocial();
@@ -3181,6 +3184,14 @@
     const byId = new Map((daemons || []).map((d) => [d.id, d]));
     const tools = [
       {
+        id: 'zoth-autobot',
+        name: 'Zoth AutoBot Governor',
+        desc: 'AGY, Hermes & Meta Muse Code 5-axis context-window governor & cross-agent handoffs.',
+        localUrl: 'http://127.0.0.1:8192',
+        tailUrl: '',
+        actionTab: 'bots'
+      },
+      {
         id: 'zoth-bolt',
         name: 'Zoth Bolt (bolt.diy)',
         desc: 'Real bolt.diy AI web architect + Local Business 1-Shot Factory.',
@@ -4058,6 +4069,28 @@
       createNewProjectBot();
     });
     $('#bots-scan-btn')?.addEventListener('click', scanWorkspaceForBots);
+    $('#autobot-gov-refresh-btn')?.addEventListener('click', () => loadAutoBotGovernor(true));
+    $('#autobot-gov-mode-group')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-autobot-mode]');
+      if (btn) setAutoBotMode(btn.dataset.autobotMode);
+    });
+    $('#autobot-handoffs-list')?.addEventListener('click', (e) => {
+      const unifyBtn = e.target.closest('[data-ab-unify]');
+      if (unifyBtn) {
+        unifyCrossAgentHandoff(unifyBtn);
+      }
+    });
+    $('#autobot-windows-list')?.addEventListener('click', (e) => {
+      const forgeBtn = e.target.closest('[data-ab-forge]');
+      if (forgeBtn) {
+        forgeFromAutoBot(forgeBtn.dataset.abForge);
+        return;
+      }
+      const dismissBtn = e.target.closest('[data-ab-dismiss]');
+      if (dismissBtn) {
+        dismissAutoBotCandidate(dismissBtn.dataset.abDismiss, dismissBtn.dataset.abEntity || '');
+      }
+    });
     $('#bots-promote-all-btn')?.addEventListener('click', promoteAllScannedProjects);
     $('#bots-scan-close')?.addEventListener('click', () => {
       $('#bots-scan-card')?.classList.add('is-hidden');
@@ -4380,6 +4413,272 @@
       toast(`Auto-Bot ${state.autoBotEnabled ? 'enabled' : 'paused'}`);
     } catch (err) {
       toast(`Failed to update Auto-Bot: ${err.message}`);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // AutoBot Context-Window Governor Integration (:8192 via /api/autobot/*)
+  // --------------------------------------------------------------------------
+
+  function fmtAutoBotEta(mins, turns) {
+    if (mins == null || Number.isNaN(Number(mins))) return 'ETA STABLE';
+    const m = Number(mins);
+    const tStr = turns != null && !Number.isNaN(Number(turns)) ? ` · ~${Math.round(Number(turns))}t` : '';
+    if (m < 1) return `<1m${tStr}`;
+    if (m >= 60) return `ETA ${(m / 60).toFixed(1)}h`;
+    return `ETA ${m.toFixed(m < 10 ? 1 : 0)}m${tStr}`;
+  }
+
+  function fmtAutoBotTokRate(vel) {
+    const n = Number(vel || 0);
+    if (n <= 0) return '';
+    return n >= 1000 ? `${(n / 1000).toFixed(1)}k/m` : `${Math.round(n)}/m`;
+  }
+
+  function renderAutoBotHandoffs(handoffs) {
+    const host = $('#autobot-handoffs-list');
+    if (!host) return;
+    const list = Array.isArray(handoffs) ? handoffs : [];
+    if (!list.length) {
+      host.classList.add('is-hidden');
+      host.innerHTML = '';
+      return;
+    }
+    host.classList.remove('is-hidden');
+    host.innerHTML = list.map((h) => {
+      const rts = Array.isArray(h.runtimes) ? h.runtimes : [];
+      const rtChain = rts.map((r) => String(r).toUpperCase()).join(' ↔ ') || 'MULTI-AGENT';
+      const fillPct = Math.round(Number(h.max_context_fill_pct || 0));
+      const etaMin = h.min_eta_minutes;
+      const etaTurns = h.min_turns_to_compaction;
+      const urg = String(h.urgency || (h.pre_compaction_rescue || fillPct >= 68 ? 'CRITICAL' : (fillPct >= 45 || (etaMin != null && Number(etaMin) <= 30) ? 'WARNING' : 'NOMINAL'))).toUpperCase();
+      const alertCls = urg === 'CRITICAL' ? 'autobot-handoff-alert--critical' : (urg === 'WARNING' ? 'autobot-handoff-alert--warning' : '');
+      const etaCls = urg === 'CRITICAL' ? 'autobot-eta-pill--critical' : (urg === 'WARNING' ? 'autobot-eta-pill--warning' : 'autobot-eta-pill--healthy');
+      const etaText = h.pre_compaction_rescue
+        ? `⚡ RESCUE ${fillPct}% CTX`
+        : `${fmtAutoBotEta(etaMin, etaTurns)} · ${fillPct}% CTX`;
+      const action = String(h.unify_action || (h.matched_bot ? 'EVOLVE_BOT' : 'FORGE_BOT'));
+      const btnLabel = h.matched_bot
+        ? `⇄ Unify & Evolve '${h.matched_bot.name || h.name}'`
+        : '⇄ Unify into Shared Project Bot';
+      const memberChips = Array.isArray(h.sessions) && h.sessions.length
+        ? h.sessions.map((ms) => {
+            const mrt = String(ms.runtime || '').toLowerCase();
+            const mrtCls = mrt === 'muse' ? 'autobot-rt-pill--muse' : '';
+            const mEta = ms.est_minutes_to_compaction != null ? ` · ${Number(ms.est_minutes_to_compaction).toFixed(0)}m` : '';
+            return `<span class="autobot-rt-pill ${mrtCls}">${escapeHtml(mrt.toUpperCase())} ${Math.round(Number(ms.fill_pct || 0))}%${mEta}</span>`;
+          }).join('')
+        : rts.map((r) => `<span class="autobot-rt-pill ${String(r).toLowerCase() === 'muse' ? 'autobot-rt-pill--muse' : ''}">${escapeHtml(String(r).toUpperCase())}</span>`).join('');
+
+      return `
+        <article class="autobot-handoff-alert ${alertCls}">
+          <div class="autobot-handoff-main">
+            <div class="autobot-handoff-top">
+              <span class="autobot-rt-pill autobot-rt-pill--handoff">CROSS-AGENT HANDOFF · ${escapeHtml(rtChain)}</span>
+              <span class="autobot-eta-pill ${etaCls}">${escapeHtml(etaText)}</span>
+              ${h.max_burn_tok_per_min ? `<span class="autobot-eta-pill">${escapeHtml(fmtAutoBotTokRate(h.max_burn_tok_per_min))}</span>` : ''}
+            </div>
+            <div class="autobot-handoff-title">${escapeHtml(h.name || h.entity || 'Shared Project')} <span class="autobot-handoff-summary">(${h.session_count || rts.length} active windows)</span></div>
+            <div class="autobot-handoff-summary">${escapeHtml(h.summary || `Unify ${rtChain} context under shared Project Bot memory.`)}</div>
+            <div class="autobot-handoff-runtimes">${memberChips}</div>
+          </div>
+          <div class="autobot-handoff-actions">
+            <button
+              type="button"
+              class="btn-primary ghost-btn--sm autobot-unify-btn"
+              data-ab-unify="1"
+              data-ab-unify-session="${escapeHtml(h.top_session_id || '')}"
+              data-ab-unify-entity="${escapeHtml(h.entity || '')}"
+              data-ab-unify-name="${escapeHtml(h.name || h.entity || '')}"
+              data-ab-unify-runtimes="${escapeHtml(rts.join(','))}"
+              data-ab-unify-action="${escapeHtml(action)}"
+              data-ab-unify-eta="${etaMin != null ? escapeHtml(String(etaMin)) : ''}"
+              data-ab-unify-fill="${escapeHtml(String(fillPct))}"
+            >${escapeHtml(btnLabel)}</button>
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  async function unifyCrossAgentHandoff(btn) {
+    if (!btn) return;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Unifying…';
+    try {
+      const runtimes = (btn.dataset.abUnifyRuntimes || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const body = {
+        top_session_id: btn.dataset.abUnifySession || '',
+        entity: btn.dataset.abUnifyEntity || '',
+        name: btn.dataset.abUnifyName || '',
+        runtimes,
+        action: btn.dataset.abUnifyAction || 'FORGE_BOT',
+      };
+      if (btn.dataset.abUnifyEta) body.min_eta_minutes = Number(btn.dataset.abUnifyEta);
+      if (btn.dataset.abUnifyFill) body.max_context_fill_pct = Number(btn.dataset.abUnifyFill);
+
+      const res = await apiJson('/api/autobot/handoffs/unify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res?.ok) throw new Error(res?.error || 'unify_failed');
+      const rtLabel = (res.runtimes || runtimes).map((r) => String(r).toUpperCase()).join(' ↔ ') || 'Multi-Agent';
+      toast(`Unified ${rtLabel} into Shared Project Bot '${res.bot?.name || body.name}'`);
+      await Promise.all([loadBots(false), loadAutoBotGovernor(true)]);
+      if (res.bot?.id) {
+        await selectBotDetail(res.bot.id);
+      }
+    } catch (err) {
+      toast(`Handoff unification failed: ${err.message}`);
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+
+  async function loadAutoBotGovernor(refresh = false) {
+    const pill = $('#autobot-gov-status-pill');
+    const listEl = $('#autobot-windows-list');
+    const openLink = $('#autobot-gov-open-link');
+    if (!pill || !listEl) return;
+    if (openLink && isRemoteTailnet()) openLink.classList.add('is-hidden');
+
+    try {
+      const data = await apiJson(`/api/autobot/overview${refresh ? '?refresh=1' : ''}`);
+      if (!data || !data.online) {
+        pill.textContent = 'OFFLINE';
+        pill.className = 'status-pill is-err';
+        $('#ab-kpi-windows').textContent = '0';
+        $('#ab-kpi-handoffs').textContent = '0';
+        $('#ab-kpi-actionable').textContent = '0';
+        $('#ab-kpi-health').textContent = '—';
+        renderAutoBotHandoffs([]);
+        listEl.innerHTML = '<div class="empty-inline">Zoth AutoBot Governor (:8192) is currently offline. Start or restart <code>zoth-autobot.service</code> from System → Host Controls.</div>';
+        return;
+      }
+
+      const s = data.summary || {};
+      const pol = data.policy || {};
+      const rt = s.runtime_counts || {};
+      const mode = String(pol.mode || 'copilot').toLowerCase();
+      pill.textContent = `AUTOBOT v${data.version || '2.2.0'} · LIVE`;
+      pill.className = 'status-pill is-ok';
+
+      $$('#autobot-gov-mode-group [data-autobot-mode]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.autobotMode === mode);
+      });
+
+      $('#ab-kpi-windows').textContent = `${s.total_sessions ?? 0} (${rt.agy || 0}A · ${rt.hermes || 0}H · ${rt.muse || 0}M)`;
+      $('#ab-kpi-handoffs').textContent = `${s.cross_agent_handoffs ?? 0} active`;
+      $('#ab-kpi-actionable').textContent = `${s.forge_ready || 0}F · ${s.evolve_ready || 0}E · ${s.incubating || 0}I`;
+      $('#ab-kpi-health').textContent = `${s.fleet_health_score ?? 100}/100`;
+
+      renderAutoBotHandoffs(data.handoffs || []);
+
+      const rows = Array.isArray(data.top_sessions) ? data.top_sessions : (Array.isArray(data.sessions) ? data.sessions : []);
+      const primaries = rows.filter((v) => !v.is_subagent);
+      const visible = primaries.slice(0, 3);
+      // Always surface the top Meta Muse Code window if present so all 3 runtimes remain visible
+      const topMuse = (Array.isArray(data.sessions) ? data.sessions : rows).find((v) => v.runtime === 'muse' && !v.is_subagent);
+      if (topMuse && !visible.some((v) => v.session_id === topMuse.session_id)) {
+        visible.push(topMuse);
+      } else if (primaries.length > 3 && visible.length < 4) {
+        visible.push(primaries[3]);
+      }
+      if (!visible.length) {
+        listEl.innerHTML = '<div class="empty-inline">No active AGY, Hermes, or Meta Muse Code context windows detected right now.</div>';
+        return;
+      }
+
+      listEl.innerHTML = visible.map((v) => {
+        const cw = v.context_window || {};
+        const fillPct = Math.round(Number(cw.fill_pct || 0));
+        const rtName = String(v.runtime || 'agy').toLowerCase();
+        const rtCls = rtName === 'muse' ? 'autobot-rt-pill--muse' : '';
+        const handoffBadge = v.handoff?.cross_agent
+          ? `<span class="autobot-rt-pill autobot-rt-pill--handoff">${escapeHtml((v.handoff.runtimes || []).map((r) => r.toUpperCase()).join('↔'))}</span>`
+          : '';
+        const decCls = (v.decision === 'FORGE_BOT' || v.decision === 'EVOLVE_BOT') ? 'autobot-rt-pill--forge' : '';
+        const etaMin = cw.est_minutes_to_compaction;
+        const etaUrg = (v.pre_compaction_rescue || fillPct >= 68 || (etaMin != null && Number(etaMin) <= 10))
+          ? 'critical'
+          : ((fillPct >= 45 || (etaMin != null && Number(etaMin) <= 30)) ? 'warning' : 'healthy');
+        const etaLabel = v.pre_compaction_rescue ? `⚡ RESCUE ${fillPct}%` : fmtAutoBotEta(etaMin, cw.est_turns_to_compaction);
+        const burnStr = fmtAutoBotTokRate(cw.velocity_per_min);
+        const canForge = Boolean(v.blueprint) && !v.already_forged && ['FORGE_BOT', 'EVOLVE_BOT', 'INCUBATING'].includes(v.decision);
+        const dom = v.focus?.dominant_entity || 'general';
+        const subInfo = (v.telemetry?.subagent_count || 0) > 0 ? ` · ${v.telemetry.subagent_count} sub` : '';
+        return `
+          <article class="autobot-win-row">
+            <div class="autobot-win-main">
+              <div class="autobot-win-tags">
+                <span class="autobot-rt-pill ${rtCls}">${escapeHtml(rtName)}${v.is_active ? ' · LIVE' : ''}</span>
+                ${handoffBadge}
+                <span class="autobot-rt-pill ${decCls}">${escapeHtml(v.decision || 'OBSERVE')}</span>
+                <span class="autobot-eta-pill autobot-eta-pill--${etaUrg}">${escapeHtml(etaLabel)}</span>
+                ${v.blueprint?.archetype_label ? `<span class="autobot-rt-pill">${escapeHtml(v.blueprint.archetype_label)}</span>` : ''}
+              </div>
+              <div class="autobot-win-title">${escapeHtml(v.title || v.session_id)}</div>
+              <div class="autobot-win-meta">CTX ${fillPct}%${burnStr ? ` (${burnStr})` : ''} · Focus: ${escapeHtml(dom)} · Score ${Number(v.composite_score || 0).toFixed(2)}${subInfo}</div>
+            </div>
+            <div class="autobot-win-actions">
+              ${canForge ? `<button type="button" class="btn-primary ghost-btn--sm" data-ab-forge="${escapeHtml(v.session_id)}">${v.decision === 'EVOLVE_BOT' ? 'Evolve Bot' : 'Forge Bot'}</button>` : ''}
+              ${canForge ? `<button type="button" class="ghost-btn ghost-btn--sm" data-ab-dismiss="${escapeHtml(v.session_id)}" data-ab-entity="${escapeHtml(dom)}" title="Dismiss as over-bot &amp; calibrate threshold">Dismiss</button>` : ''}
+            </div>
+          </article>
+        `;
+      }).join('');
+    } catch (err) {
+      pill.textContent = 'ERR';
+      pill.className = 'status-pill is-err';
+      renderAutoBotHandoffs([]);
+      listEl.innerHTML = `<div class="empty-inline">AutoBot Governor probe failed: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function setAutoBotMode(mode) {
+    try {
+      const res = await apiJson('/api/autobot/policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode })
+      });
+      if (!res?.ok) throw new Error(res?.error || 'policy_update_failed');
+      toast(`AutoBot Governor mode → ${mode.toUpperCase()}`);
+      await loadAutoBotGovernor(false);
+    } catch (err) {
+      toast(`Failed to update AutoBot mode: ${err.message}`);
+    }
+  }
+
+  async function forgeFromAutoBot(sessionId) {
+    try {
+      const res = await apiJson('/api/autobot/forge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId })
+      });
+      if (!res?.ok) throw new Error(res?.error || 'forge_failed');
+      toast(`AutoBot forged/evolved '${res.bot?.name || sessionId}' into Project Bots`);
+      await Promise.all([loadBots(true), loadAutoBotGovernor(true)]);
+    } catch (err) {
+      toast(`AutoBot forge failed: ${err.message}`);
+    }
+  }
+
+  async function dismissAutoBotCandidate(sessionId, entity) {
+    try {
+      const res = await apiJson('/api/autobot/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ feedback_type: 'dismiss_overbot', session_id: sessionId, entity })
+      });
+      if (!res?.ok) throw new Error(res?.error || 'feedback_failed');
+      toast(`Calibrated Over-Bot guard & snoozed '${entity || sessionId}'`);
+      await loadAutoBotGovernor(true);
+    } catch (err) {
+      toast(`AutoBot feedback failed: ${err.message}`);
     }
   }
 

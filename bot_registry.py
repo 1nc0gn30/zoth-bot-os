@@ -422,10 +422,16 @@ def _query_vault_recall(query: str) -> list[str]:
         with urllib.request.urlopen(req, timeout=0.9) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         snippets: list[str] = []
-        for item in (data.get("conversations") or data.get("matches") or [])[:3]:
+        for warn in (data.get("breakage_warnings") or [])[:2]:
+            if isinstance(warn, dict):
+                w_title = str(warn.get("title") or "").strip()
+                w_sev = str(warn.get("severity") or "medium").upper()
+                if w_title:
+                    snippets.append(f"[{w_sev} LOOP] {w_title}"[:140])
+        for item in (data.get("related_memories") or data.get("conversations") or data.get("matches") or [])[:3]:
             if isinstance(item, dict):
                 title = str(item.get("title") or item.get("summary") or "").strip()
-                if title:
+                if title and len(snippets) < 4:
                     snippets.append(title[:140])
         return snippets
     except Exception:

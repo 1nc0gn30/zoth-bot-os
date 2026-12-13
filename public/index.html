@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v2.1.0</div>
+          <div class="brand-sub">DECK · v2.2.0</div>
         </div>
       </div>
 
@@ -361,6 +361,81 @@
             </div>
             <div class="scan-projects-grid" id="bots-scan-list"></div>
           </section>
+
+          <!-- Live Cross-Agent Continuity Row: AutoBot Governor (:8192) + Chronicle Vault Recall (:8161) -->
+          <div class="bots-continuity-grid" id="bots-continuity-grid">
+            <!-- Live Zoth AutoBot Context-Window Governor Integration (:8192) -->
+            <section class="card autobot-gov-card" id="autobot-governor-card" aria-label="Zoth AutoBot Context-Window Governor">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">AUTOBOT GOVERNOR · :8192 · AGY · HERMES · MUSE</span>
+                  <h2 class="card-title">Live Context-Window Equilibrium &amp; Cross-Agent Handoffs</h2>
+                </div>
+                <div class="header-actions autobot-gov-actions">
+                  <span class="status-pill" id="autobot-gov-status-pill">CONNECTING</span>
+                  <div class="segmented segmented--sm" role="group" aria-label="AutoBot Governor mode" id="autobot-gov-mode-group">
+                    <button class="seg-btn" type="button" data-autobot-mode="observe">Observe</button>
+                    <button class="seg-btn" type="button" data-autobot-mode="copilot">Copilot</button>
+                    <button class="seg-btn" type="button" data-autobot-mode="autonomous">Auto</button>
+                  </div>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="autobot-gov-refresh-btn" title="Refresh live AGY, Hermes &amp; Muse windows">↻ Scan</button>
+                  <a class="ghost-btn ghost-btn--sm" id="autobot-gov-open-link" href="http://127.0.0.1:8192" target="_blank" rel="noopener noreferrer">Open :8192 ↗</a>
+                </div>
+              </div>
+
+              <div class="autobot-kpi-strip" id="autobot-gov-kpis">
+                <div class="autobot-kpi-chip"><span class="eyebrow">WINDOWS</span><strong id="ab-kpi-windows">—</strong></div>
+                <div class="autobot-kpi-chip"><span class="eyebrow">HANDOFFS</span><strong id="ab-kpi-handoffs">—</strong></div>
+                <div class="autobot-kpi-chip"><span class="eyebrow">FORGE / EVOLVE</span><strong id="ab-kpi-actionable">—</strong></div>
+                <div class="autobot-kpi-chip"><span class="eyebrow">FLEET HEALTH</span><strong id="ab-kpi-health">—</strong></div>
+              </div>
+
+              <!-- Live Cross-Agent Handoff Alerts (AGY ↔ Hermes ↔ Muse) with Compaction ETA & 1-Click Unify -->
+              <div class="autobot-handoffs-list is-hidden" id="autobot-handoffs-list" role="region" aria-label="Cross-Agent Handoff Alerts"></div>
+
+              <div class="autobot-windows-list" id="autobot-windows-list">
+                <div class="empty-inline">Polling Zoth AutoBot (:8192) for live AGY, Hermes, and Meta Muse Code context windows…</div>
+              </div>
+            </section>
+
+            <!-- Compact Chronicle Vault Continuity Recall Drawer/Card (:8161 via /api/vault/recall) -->
+            <section class="card vault-recall-card" id="vault-recall-card" aria-label="Chronicle Vault Continuity Recall">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">CHRONICLE VAULT · :8161 · CONTINUITY RECALL</span>
+                  <h2 class="card-title">Open Missions &amp; Breakage Warnings</h2>
+                </div>
+                <div class="header-actions vault-recall-actions">
+                  <span class="status-pill" id="vault-recall-status-pill">CONNECTING</span>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="vault-recall-refresh-btn" title="Refresh Chronicle Vault continuity recall">↻</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="vault-recall-toggle-btn" aria-expanded="true" aria-controls="vault-recall-body">Hide</button>
+                </div>
+              </div>
+
+              <div class="vault-recall-body" id="vault-recall-body">
+                <form class="vault-recall-search-row" id="vault-recall-form">
+                  <label class="sr-only" for="vault-recall-input">Query Chronicle Vault continuity recall</label>
+                  <input type="search" id="vault-recall-input" class="text-input text-input--sm" placeholder="Filter repo, bot, or mission warnings…">
+                  <button class="btn-primary ghost-btn--sm" type="submit" id="vault-recall-submit-btn">Recall</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="vault-recall-clear-btn" title="Show all open continuity loops">All</button>
+                </form>
+
+                <div class="vault-recall-chips is-hidden" id="vault-recall-chips" role="group" aria-label="Quick continuity project queries"></div>
+
+                <div class="vault-kpi-strip" id="vault-recall-kpis">
+                  <div class="autobot-kpi-chip"><span class="eyebrow">OPEN LOOPS</span><strong id="vr-kpi-open">—</strong></div>
+                  <div class="autobot-kpi-chip"><span class="eyebrow">HIGH RISK</span><strong id="vr-kpi-high">—</strong></div>
+                  <div class="autobot-kpi-chip"><span class="eyebrow">THREADS</span><strong id="vr-kpi-threads">—</strong></div>
+                </div>
+
+                <div class="vault-recall-list" id="vault-recall-warnings-list" role="region" aria-label="Open Unfinished Missions and Breakage Warnings">
+                  <div class="empty-inline">Querying Chronicle Vault (:8161) for open missions &amp; failure warnings…</div>
+                </div>
+
+                <div class="vault-recall-meta is-hidden" id="vault-recall-meta-list"></div>
+              </div>
+            </section>
+          </div>
 
           <div class="split-layout bots-split">
             <div class="pane pane-list">
@@ -992,7 +1067,7 @@
                   <span class="eyebrow">IN-APP SELF-UPDATE &amp; ANDROID OTA</span>
                   <h2 class="card-title">Update Zoth Bot OS Directly From App</h2>
                 </div>
-                <span class="status-pill is-ok" id="app-update-pill">v2.1.0</span>
+                <span class="status-pill is-ok" id="app-update-pill">v2.2.0</span>
               </div>
               <div class="update-meta-row" id="app-update-meta">
                 <span>Checking installed shell vs host release…</span>
@@ -1012,11 +1087,11 @@
               <div class="inline-result is-hidden" id="app-update-result" role="status"></div>
             </section>
 
-            <!-- Android Native Shell Capabilities & Controls (v2.1.0) -->
+            <!-- Android Native Shell Capabilities & Controls (v2.2.0) -->
             <section class="card native-shell-card fleet-card--full" id="native-shell-card" aria-label="Android Native Shell Capabilities">
               <div class="panel-head">
                 <div>
-                  <span class="eyebrow">ANDROID NATIVE SHELL · v2.1.0</span>
+                  <span class="eyebrow">ANDROID NATIVE SHELL · v2.2.0</span>
                   <h2 class="card-title">Mobile Hardware Bridge &amp; Controls</h2>
                 </div>
                 <span class="status-pill" id="native-shell-pill">WEB MODE</span>
@@ -1072,7 +1147,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v2.1.0.apk" download="zoth-bot-os-v2.1.0.apk">Download Android APK v2.1.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v2.2.0.apk" download="zoth-bot-os-v2.2.0.apk">Download Android APK v2.2.0</a>
                   </div>
                 </div>
               </div>
@@ -1157,6 +1232,7 @@
               </div>
               <div class="macros-grid" id="macros-grid">
                 <button class="ghost-btn macro-btn" type="button" data-macro-id="fleet-health">⚡ Fleet Health</button>
+                <button class="ghost-btn macro-btn" type="button" data-macro-id="autobot-governor">◈ AutoBot Governor</button>
                 <button class="ghost-btn macro-btn" type="button" data-macro-id="bolt-status">◈ Zoth Bolt</button>
                 <button class="ghost-btn macro-btn" type="button" data-macro-id="bots-summary">◎ Project Bots</button>
                 <button class="ghost-btn macro-btn" type="button" data-macro-id="cove-summary">✦ Cove Summary</button>
@@ -1176,6 +1252,7 @@
                 <span class="status-pill" id="host-action-pill">READY</span>
               </div>
               <div class="host-controls-grid" id="host-controls-grid">
+                <button class="ghost-btn host-action-btn" type="button" data-host-action="restart-autobot">↻ Restart AutoBot</button>
                 <button class="ghost-btn host-action-btn" type="button" data-host-action="restart-bolt">↻ Restart Bolt</button>
                 <button class="ghost-btn host-action-btn" type="button" data-host-action="restart-orchestrator">↻ Restart Orchestrator</button>
                 <button class="ghost-btn host-action-btn" type="button" data-host-action="restart-studio">↻ Restart Studio</button>
@@ -1191,7 +1268,7 @@
               <div class="inline-result is-hidden" id="host-action-result" role="status"></div>
             </section>
 
-            <!-- Live Host Daemon Log Viewer (v2.0.0) -->
+            <!-- Live Host Daemon Log Viewer (v2.2.0) -->
             <section class="card host-logs-card fleet-card--full" id="host-logs-card" aria-label="Live Host Daemon Log Viewer">
               <div class="panel-head">
                 <div>
@@ -1203,6 +1280,7 @@
               <div class="host-logs-toolbar">
                 <select class="select-control select-control--sm" id="host-logs-unit" aria-label="Select daemon unit">
                   <option value="zoth-bot-os">zoth-bot-os.service</option>
+                  <option value="zoth-autobot">zoth-autobot.service</option>
                   <option value="zoth-bolt">zoth-bolt.service</option>
                   <option value="chronicle-vault">chronicle-vault.service</option>
                   <option value="hermes-gateway">hermes-gateway.service</option>

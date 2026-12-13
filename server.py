@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 VERSION = "2.2.0"
-APK_VERSION_CODE = 13
+APK_VERSION_CODE = 14
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -64,6 +64,7 @@ SCREENSHOTS_DIR = DATA_DIR / "screenshots"
 VAULT_BASE_URL = os.environ.get("ZOTH_VAULT_URL", "http://127.0.0.1:8161").rstrip("/")
 X_CONNECTOR_URL = os.environ.get("ZOTH_X_CONNECTOR_URL", "http://127.0.0.1:8152").rstrip("/")
 SIGNAL_BRIDGE_URL = os.environ.get("ZOTH_SIGNAL_BRIDGE_URL", "http://127.0.0.1:8768").rstrip("/")
+AUTOBOT_BASE_URL = os.environ.get("ZOTH_AUTOBOT_URL", "http://127.0.0.1:8192").rstrip("/")
 COMFY_FOUNDRY_SCRIPT = Path(
     os.environ.get(
         "ZOTH_COMFY_FOUNDRY_SCRIPT",
@@ -76,6 +77,7 @@ TOKEN_FILE = Path.home() / ".config" / "zoth" / "bot-os-token"
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB for base64 image uploads
 
 DAEMON_PROBES: list[dict[str, Any]] = [
+    {"id": "zoth-autobot", "name": "Zoth AutoBot Governor", "port": 8192, "path": "/health", "tailscale_url": ""},
     {"id": "zoth-bolt", "name": "Zoth Bolt (bolt.diy)", "port": 5173, "path": "/api/health", "tailscale_url": "https://zothos.tailb0828c.ts.net:5173"},
     {"id": "zoth-studio", "name": "Zoth Studio v2", "port": 3000, "path": "/", "tailscale_url": ""},
     {"id": "hermes-gateway", "name": "Hermes / X-Connector", "port": 8152, "path": "/health", "tailscale_url": ""},
@@ -625,6 +627,7 @@ def _ping_live_url(raw_url: str) -> tuple[int, dict[str, Any]]:
 
 ALLOWED_LOG_UNITS: dict[str, str] = {
     "zoth-bot-os": "zoth-bot-os.service",
+    "zoth-autobot": "zoth-autobot.service",
     "zoth-bolt": "zoth-bolt.service",
     "chronicle-vault": "chronicle-vault.service",
     "hermes-gateway": "hermes-gateway.service",
@@ -761,6 +764,7 @@ def _build_system_telemetry() -> dict[str, Any]:
 
 ALLOWED_SYSTEM_ACTIONS: tuple[str, ...] = (
     "sync-vault",
+    "restart-autobot",
     "restart-bolt",
     "restart-orchestrator",
     "restart-studio",
@@ -869,6 +873,9 @@ def _execute_allowlisted_action(action: str) -> tuple[int, dict[str, Any]]:
             )
         cmd = [vault_bin, "sync-recent"]
         timeout = 45.0
+    elif clean == "restart-autobot":
+        cmd = ["systemctl", "--user", "restart", "zoth-autobot.service"]
+        timeout = 20.0
     elif clean == "restart-bolt":
         cmd = ["systemctl", "--user", "restart", "zoth-bolt.service"]
         timeout = 20.0
@@ -946,9 +953,444 @@ QUICK_MACROS: tuple[dict[str, str], ...] = (
         "description": "Active dedicated Project Bots, auto-bot status, and total bot-tagged memories.",
         "category": "bots",
     },
+    {
+        "id": "autobot-governor",
+        "name": "AutoBot Governor",
+        "description": "Live AGY, Hermes & Meta Muse Code context windows, cross-agent handoffs, and bot forge queue (:8192).",
+        "category": "bots",
+    },
 )
 
 QUICK_MACRO_IDS: tuple[str, ...] = tuple(m["id"] for m in QUICK_MACROS)
+
+
+_TEST_AUTOBOT_POLICY: dict[str, Any] = {
+    "mode": "copilot",
+    "spawn_threshold": 0.70,
+    "incubate_threshold": 0.46,
+    "release_threshold": 0.38,
+}
+
+
+def _vault_base_url() -> str:
+    return os.environ.get("ZOTH_VAULT_URL", VAULT_BASE_URL).rstrip("/")
+
+
+def _autobot_base_url() -> str:
+    return os.environ.get("ZOTH_AUTOBOT_URL", AUTOBOT_BASE_URL).rstrip("/")
+
+
+def _vault_recall_json(
+    query: str = "",
+    *,
+    project: str = "",
+    timeout: float = 1.5,
+) -> tuple[int, dict[str, Any]]:
+    """Query Chronicle Vault (:8161) continuity recall with graceful offline fallback and test-mode support."""
+    q = (query or "").strip()
+    proj = (project or "").strip()
+    base = _vault_base_url()
+
+    if os.environ.get("ZOTH_BOT_TEST_MODE") == "1" and not os.environ.get("ZOTH_VAULT_URL"):
+        mock_warnings = [
+            {
+                "id": 101,
+                "conversation_id": "muse:test-emberfall-prev",
+                "family": "muse",
+                "project": "emberfall-vr",
+                "title": "Quest OpenXR haptics null-reference on trigger release",
+                "snippet": "Still failing when releasing left grip trigger after scene reload; guard OVRInput handle before shipping APK.",
+                "severity": "high",
+                "status": "open",
+                "timestamp_iso": "2026-12-11T05:45:00Z",
+                "match_score": 9,
+            },
+            {
+                "id": 102,
+                "conversation_id": "agy:test-botos-loop",
+                "family": "agy",
+                "project": "zoth-bot-os",
+                "title": "Verify mobile 390px Project Bots continuity card spacing",
+                "snippet": "Remaining check: confirm zero horizontal overflow when AutoBot Handoffs and Vault Recall both expand.",
+                "severity": "medium",
+                "status": "open",
+                "timestamp_iso": "2026-12-11T04:15:00Z",
+                "match_score": 6,
+            },
+        ]
+        mock_alerts = [
+            {
+                "type": "recurring_topic",
+                "title": "Recurring Topic Detected (3+ related past threads)",
+                "detail": "emberfall-vr & zoth-bot-os continuity loops appeared across AGY, Hermes & Muse.",
+            }
+        ]
+        mock_memories = [
+            {
+                "id": "muse:test-emberfall-prev",
+                "family": "muse",
+                "profile": "muse-code",
+                "project": "emberfall-vr",
+                "title": "Emberfall VR Quest OpenXR combat haptics build",
+                "outcome_status": "High-Friction / Stalled",
+                "friction_score": 64.0,
+                "started_iso": "2026-12-11T05:45:00Z",
+                "relevance": 11.0,
+            },
+            {
+                "id": "agy:test-botos-loop",
+                "family": "agy",
+                "profile": "agy-cli",
+                "project": "zoth-bot-os",
+                "title": "Zoth Bot OS Project Bots cross-agent handoff UI",
+                "outcome_status": "Shipped",
+                "friction_score": 18.0,
+                "started_iso": "2026-12-11T04:15:00Z",
+                "relevance": 8.5,
+            },
+        ]
+        needle = (q or proj).lower()
+        if needle:
+            tokens = [t for t in re.split(r"[\s,:/]+", needle) if len(t) >= 2]
+            warnings = [
+                w for w in mock_warnings
+                if needle in f"{w['project']} {w['title']} {w['snippet']} {w['family']}".lower()
+                or any(tok in f"{w['project']} {w['title']} {w['snippet']} {w['family']}".lower() for tok in tokens)
+            ]
+            memories = [
+                m for m in mock_memories
+                if needle in f"{m['project']} {m['title']} {m['family']}".lower()
+                or any(tok in f"{m['project']} {m['title']} {m['family']}".lower() for tok in tokens)
+            ]
+            alerts = [a for a in mock_alerts if warnings or memories]
+        else:
+            warnings = mock_warnings
+            memories = mock_memories
+            alerts = mock_alerts
+
+        return int(HTTPStatus.OK), {
+            "ok": True,
+            "vault_online": True,
+            "simulated": True,
+            "vault_url": base,
+            "query": q,
+            "project": proj,
+            "open_loops_count": len(warnings),
+            "high_severity_count": sum(1 for w in warnings if w["severity"] == "high"),
+            "breakage_warnings": warnings,
+            "repetition_alerts": alerts,
+            "related_memories": memories,
+            "innovation_ideas": [],
+            "injectable_brief": "<CHRONICLE_CONTINUITY_BRIEF>Simulated Vault recall</CHRONICLE_CONTINUITY_BRIEF>",
+        }
+
+    from_overview = not q and not proj
+    if from_overview:
+        target = f"{base}/api/continuity/overview?type=unfinished&status=open"
+    else:
+        params: dict[str, str] = {"q": q or proj}
+        if proj:
+            params["project"] = proj
+        target = f"{base}/api/continuity/recall?{urllib.parse.urlencode(params)}"
+
+    req = urllib.request.Request(
+        target,
+        headers={"Accept": "application/json", "User-Agent": f"zoth-bot-os/{VERSION}"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=max(0.2, min(3.0, float(timeout)))) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data: Any = json.loads(raw) if raw.strip() else {}
+            if not isinstance(data, dict):
+                data = {}
+            raw_warns = data.get("items") if from_overview else data.get("breakage_warnings")
+            warns_src: list[Any] = raw_warns if isinstance(raw_warns, list) else []
+            warnings: list[dict[str, Any]] = []
+            for item in warns_src[:6]:
+                if not isinstance(item, dict):
+                    continue
+                if from_overview and str(item.get("item_type") or "unfinished") != "unfinished":
+                    continue
+                warnings.append({
+                    "id": item.get("id"),
+                    "conversation_id": str(item.get("conversation_id") or ""),
+                    "family": str(item.get("family") or ""),
+                    "project": str(item.get("project") or ""),
+                    "title": str(item.get("title") or "")[:140],
+                    "snippet": str(item.get("snippet") or "")[:240],
+                    "severity": str(item.get("severity") or "medium").lower(),
+                    "status": str(item.get("status") or "open").lower(),
+                    "timestamp_iso": str(item.get("timestamp_iso") or ""),
+                    "match_score": int(item.get("match_score") or 0),
+                })
+
+            raw_alerts = data.get("repetition_alerts")
+            alerts_src: list[Any] = raw_alerts if isinstance(raw_alerts, list) else []
+            alerts = [
+                {
+                    "type": str(a.get("type") or "alert"),
+                    "title": str(a.get("title") or "")[:120],
+                    "detail": str(a.get("detail") or "")[:220],
+                }
+                for a in alerts_src[:3]
+                if isinstance(a, dict)
+            ]
+
+            raw_mems = data.get("related_memories")
+            mems_src: list[Any] = raw_mems if isinstance(raw_mems, list) else []
+            memories = [
+                {
+                    "id": str(m.get("id") or ""),
+                    "family": str(m.get("family") or ""),
+                    "profile": str(m.get("profile") or ""),
+                    "project": str(m.get("project") or ""),
+                    "title": str(m.get("title") or "")[:120],
+                    "outcome_status": str(m.get("outcome_status") or ""),
+                    "friction_score": float(m.get("friction_score") or 0.0),
+                    "started_iso": str(m.get("started_iso") or ""),
+                    "relevance": float(m.get("relevance") or 0.0),
+                }
+                for m in mems_src[:4]
+                if isinstance(m, dict)
+            ]
+
+            raw_ideas = data.get("innovation_ideas")
+            ideas_src: list[Any] = raw_ideas if isinstance(raw_ideas, list) else []
+            ideas = [
+                {
+                    "id": i.get("id"),
+                    "project": str(i.get("project") or ""),
+                    "title": str(i.get("title") or "")[:120],
+                    "snippet": str(i.get("snippet") or "")[:200],
+                }
+                for i in ideas_src[:3]
+                if isinstance(i, dict)
+            ]
+
+            return int(HTTPStatus.OK), {
+                "ok": True,
+                "vault_online": True,
+                "vault_url": base,
+                "query": q,
+                "project": proj,
+                "open_loops_count": len(warnings),
+                "high_severity_count": sum(1 for w in warnings if w["severity"] == "high"),
+                "breakage_warnings": warnings,
+                "repetition_alerts": alerts,
+                "related_memories": memories,
+                "innovation_ideas": ideas,
+                "injectable_brief": str(data.get("injectable_brief") or "")[:1200],
+            }
+    except Exception as exc:
+        return int(HTTPStatus.OK), {
+            "ok": False,
+            "vault_online": False,
+            "error": "vault_unreachable",
+            "vault_url": base,
+            "query": q,
+            "project": proj,
+            "open_loops_count": 0,
+            "high_severity_count": 0,
+            "breakage_warnings": [],
+            "repetition_alerts": [],
+            "related_memories": [],
+            "innovation_ideas": [],
+            "injectable_brief": "",
+            "detail": str(exc),
+        }
+
+
+def _autobot_proxy_json(
+    method: str,
+    subpath: str,
+    *,
+    body: dict[str, Any] | None = None,
+    timeout: float = 5.0,
+) -> tuple[int, dict[str, Any]]:
+    """Proxy a JSON request to the local Zoth AutoBot Governor (:8192) with safe test-mode support."""
+    if os.environ.get("ZOTH_BOT_TEST_MODE") == "1" and not os.environ.get("ZOTH_AUTOBOT_URL"):
+        if subpath.startswith("/api/overview"):
+            return int(HTTPStatus.OK), {
+                "ok": True,
+                "online": True,
+                "simulated": True,
+                "service": "zoth-autobot",
+                "version": "2.3.0",
+                "autobot_url": _autobot_base_url(),
+                "policy": dict(_TEST_AUTOBOT_POLICY),
+                "summary": {
+                    "total_sessions": 4,
+                    "active_sessions": 3,
+                    "agy_sessions": 1,
+                    "hermes_sessions": 1,
+                    "muse_sessions": 2,
+                    "runtime_counts": {"agy": 1, "hermes": 1, "muse": 2},
+                    "cross_agent_handoffs": 1,
+                    "pre_compaction_rescues": 0,
+                    "forge_ready": 1,
+                    "evolve_ready": 0,
+                    "incubating": 1,
+                    "route_existing": 1,
+                    "hold_observe": 1,
+                    "fleet_health_score": 98,
+                    "vault_online": True,
+                },
+                "handoffs": [
+                    {
+                        "entity": "emberfall-vr",
+                        "name": "Emberfall Vr",
+                        "runtimes": ["agy", "hermes", "muse"],
+                        "session_ids": ["agy:test-emberfall-shader", "hermes:test-emberfall-ops", "muse:test-emberfall"],
+                        "session_count": 3,
+                        "top_session_id": "muse:test-emberfall",
+                        "top_decision": "FORGE_BOT",
+                        "max_context_fill_pct": 60.1,
+                        "min_eta_minutes": 14.5,
+                        "min_turns_to_compaction": 4.2,
+                        "max_burn_tok_per_min": 8800.0,
+                        "pre_compaction_rescue": False,
+                        "urgency": "WARNING",
+                        "matched_bot": None,
+                        "recommended_action": "FORGE_SHARED_BOT",
+                        "unify_action": "FORGE_BOT",
+                        "already_unified": False,
+                        "vault_continuity": {
+                            "vault_online": True,
+                            "cached": False,
+                            "open_loops_count": 1,
+                            "high_severity_count": 1,
+                            "warning_lines": [
+                                "[HIGH|muse:emberfall-vr] Quest OpenXR haptics null-reference on trigger release — guard OVRInput handle"
+                            ],
+                        },
+                        "sessions": [
+                            {"session_id": "agy:test-emberfall-shader", "runtime": "agy", "fill_pct": 44.0, "est_minutes_to_compaction": 28.0, "velocity_per_min": 4200.0, "decision": "INCUBATING"},
+                            {"session_id": "hermes:test-emberfall-ops", "runtime": "hermes", "fill_pct": 38.5, "est_minutes_to_compaction": 34.0, "velocity_per_min": 3100.0, "decision": "HOLD_OBSERVE"},
+                            {"session_id": "muse:test-emberfall", "runtime": "muse", "fill_pct": 60.1, "est_minutes_to_compaction": 14.5, "velocity_per_min": 8800.0, "decision": "FORGE_BOT"},
+                        ],
+                        "summary": "AGY ↔ HERMES ↔ MUSE active on 'emberfall-vr' — unify context under shared Project Bot memory.",
+                    }
+                ],
+                "sessions": [
+                    {
+                        "session_id": "muse:test-emberfall",
+                        "runtime": "muse",
+                        "title": "Meta Quest OpenXR VR combat haptics in emberfall-vr",
+                        "model": "muse-spark-1.3",
+                        "is_active": True,
+                        "is_subagent": False,
+                        "decision": "FORGE_BOT",
+                        "verdict_summary": "Optimal window reached — forge 'Emberfall Vr' as Game & Simulation Engineer.",
+                        "composite_score": 0.89,
+                        "timing_phase": "OPTIMAL_WINDOW",
+                        "pre_compaction_rescue": False,
+                        "already_forged": False,
+                        "handoff": {"cross_agent": True, "runtimes": ["agy", "hermes", "muse"], "recommended_action": "FORGE_SHARED_BOT"},
+                        "context_window": {
+                            "fill_pct": 60.1,
+                            "current_tokens": 192458,
+                            "compaction_ceiling": 320000,
+                            "velocity_per_min": 8800.0,
+                            "est_minutes_to_compaction": 14.5,
+                            "est_turns_to_compaction": 4.2,
+                        },
+                        "focus": {"dominant_entity": "emberfall-vr", "dominant_share": 0.78},
+                        "telemetry": {"turn_count": 7, "mutation_count": 6, "subagent_count": 4},
+                        "blueprint": {
+                            "id": "emberfall-vr",
+                            "name": "Emberfall Vr",
+                            "tagline": "Meta Quest OpenXR VR combat haptics & shaders",
+                            "project_path": "/home/zoth/NullAITech/emberfall-vr",
+                            "default_engine": "agy",
+                            "archetype_label": "Game & Simulation Engineer",
+                        },
+                    }
+                ],
+                "monitor_metrics": {"last_scan_ms": 0.4, "cache_hit_ratio": 0.99},
+                "fleet_hygiene": {"health_score": 98, "duplicate_count": 0, "dormant_count": 0},
+            }
+        if subpath.startswith("/api/timeline"):
+            return int(HTTPStatus.OK), {
+                "ok": True,
+                "online": True,
+                "simulated": True,
+                "service": "zoth-autobot",
+                "version": "2.2.0",
+                "autobot_url": _autobot_base_url(),
+                "rescue_threshold_pct": 68.0,
+                "fleet_burn_tok_per_min": 16100.0,
+                "runtimes": [
+                    {"runtime": "agy", "status": "ELEVATED", "session_count": 1, "max_fill_pct": 44.0, "burn_tok_per_min": 4200.0, "soonest_eta_min": 28.0},
+                    {"runtime": "hermes", "status": "NOMINAL", "session_count": 1, "max_fill_pct": 38.5, "burn_tok_per_min": 3100.0, "soonest_eta_min": 34.0},
+                    {"runtime": "muse", "status": "ELEVATED", "session_count": 2, "max_fill_pct": 60.1, "burn_tok_per_min": 8800.0, "soonest_eta_min": 14.5},
+                ],
+                "horizons": [
+                    {
+                        "session_id": "muse:test-emberfall",
+                        "runtime": "muse",
+                        "title": "Meta Quest OpenXR VR combat haptics in emberfall-vr",
+                        "fill_pct": 60.1,
+                        "velocity_per_min": 8800.0,
+                        "est_minutes_to_compaction": 14.5,
+                        "urgency": "WARNING",
+                    }
+                ],
+            }
+        if subpath == "/api/policy" and method == "POST":
+            mode = str((body or {}).get("mode") or _TEST_AUTOBOT_POLICY["mode"]).strip().lower()
+            if mode not in {"observe", "copilot", "autonomous"}:
+                return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "invalid_mode", "allowed": ["observe", "copilot", "autonomous"]}
+            _TEST_AUTOBOT_POLICY["mode"] = mode
+            return int(HTTPStatus.OK), {"ok": True, "simulated": True, "policy": dict(_TEST_AUTOBOT_POLICY)}
+        if subpath == "/api/forge" and method == "POST":
+            sid = str((body or {}).get("session_id") or "").strip()
+            if not sid:
+                return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "session_id_required"}
+            return int(HTTPStatus.OK), {"ok": True, "simulated": True, "session_id": sid, "action": "FORGE_BOT", "bot": {"id": "emberfall-vr", "name": "Emberfall Vr"}}
+        if subpath == "/api/feedback" and method == "POST":
+            ftype = str((body or {}).get("feedback_type") or "").strip()
+            if ftype not in {"dismiss_overbot", "force_underbot", "approve", "unsnooze", "reset_calibration"}:
+                return int(HTTPStatus.BAD_REQUEST), {"ok": False, "error": "invalid_feedback_type"}
+            return int(HTTPStatus.OK), {"ok": True, "simulated": True, "feedback_type": ftype, "policy": dict(_TEST_AUTOBOT_POLICY)}
+
+    base = _autobot_base_url()
+    target = f"{base}{subpath}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Accept": "application/json", "User-Agent": f"zoth-bot-os/{VERSION}"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(target, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed: Any = json.loads(raw) if raw.strip() else {"ok": True}
+            if isinstance(parsed, dict):
+                out: dict[str, Any] = dict(parsed)
+                out.setdefault("online", True)
+                out.setdefault("autobot_url", base)
+                return resp.status, out
+            return resp.status, {"ok": True, "online": True, "autobot_url": base, "data": parsed}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            err_raw: Any = json.loads(raw)
+        except Exception:
+            err_raw = {"ok": False, "error": "autobot_http_error", "detail": raw[:300]}
+        if isinstance(err_raw, dict):
+            err_out: dict[str, Any] = dict(err_raw)
+            err_out.setdefault("online", True)
+            err_out.setdefault("autobot_url", base)
+            return exc.code, err_out
+        return exc.code, {"ok": False, "online": True, "autobot_url": base, "error": "autobot_http_error"}
+    except Exception as exc:
+        return int(HTTPStatus.OK if method == "GET" else HTTPStatus.BAD_GATEWAY), {
+            "ok": False,
+            "online": False,
+            "error": "autobot_unreachable",
+            "autobot_url": base,
+            "detail": str(exc),
+        }
 
 
 def _extract_json_blob(text: str) -> Any:
@@ -1184,6 +1626,59 @@ def _run_quick_macro(macro_id: str, server_port: int = 8190) -> tuple[int, dict[
                         {"label": "Auto-Bot", "value": "ON" if listing.get("auto_bot_enabled") else "OFF"},
                     ],
                     "data": listing,
+                    "duration_ms": duration_ms,
+                    "timestamp": time.time(),
+                },
+            )
+
+        if clean == "autobot-governor":
+            _code, ov = _autobot_proxy_json("GET", "/api/overview")
+            duration_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            if not ov.get("online"):
+                return (
+                    int(HTTPStatus.OK),
+                    {
+                        "ok": False,
+                        "macro_id": clean,
+                        "name": meta["name"],
+                        "summary": f"Zoth AutoBot Governor offline ({ov.get('autobot_url', AUTOBOT_BASE_URL)})",
+                        "metrics": [
+                            {"label": "Status", "value": "OFFLINE"},
+                            {"label": "Port", "value": ":8192"},
+                        ],
+                        "data": ov,
+                        "duration_ms": duration_ms,
+                        "timestamp": time.time(),
+                    },
+                )
+            summ = ov.get("summary") or {}
+            pol = ov.get("policy") or {}
+            rt = summ.get("runtime_counts") or {}
+            actionable = int(summ.get("forge_ready") or 0) + int(summ.get("evolve_ready") or 0) + int(summ.get("incubating") or 0)
+            handoff_n = int(summ.get("cross_agent_handoffs") or 0)
+            return (
+                int(HTTPStatus.OK),
+                {
+                    "ok": True,
+                    "macro_id": clean,
+                    "name": meta["name"],
+                    "summary": (
+                        f"AutoBot v{ov.get('version', '?')} ({str(pol.get('mode', 'copilot')).upper()}) · "
+                        f"{summ.get('total_sessions', 0)} windows ({rt.get('agy', 0)} AGY · {rt.get('hermes', 0)} Hermes · {rt.get('muse', 0)} Muse) · "
+                        f"{handoff_n} handoff(s) · {actionable} actionable"
+                    ),
+                    "metrics": [
+                        {"label": "Mode", "value": str(pol.get("mode", "copilot")).upper()},
+                        {"label": "Windows", "value": f"{summ.get('total_sessions', 0)} ({rt.get('muse', 0)} Muse)"},
+                        {"label": "Handoffs", "value": str(handoff_n)},
+                        {"label": "Actionable", "value": str(actionable)},
+                    ],
+                    "data": {
+                        "version": ov.get("version"),
+                        "policy": pol,
+                        "summary": summ,
+                        "handoffs": ov.get("handoffs") or [],
+                    },
                     "duration_ms": duration_ms,
                     "timestamp": time.time(),
                 },
@@ -1468,7 +1963,8 @@ class ZothBotHandler(BaseHTTPRequestHandler):
     # ---- Chronicle Vault Proxy ----
 
     def _proxy_vault(self, method: str, target_path: str, query: str = "", body: bytes | None = None) -> None:
-        url = f"{VAULT_BASE_URL}{target_path}"
+        base = _vault_base_url()
+        url = f"{base}{target_path}"
         if query:
             url = f"{url}?{query}"
 
@@ -2040,6 +2536,67 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             sub = path[len("/api/continuity/"):].strip("/")
             self._proxy_vault("GET", f"/api/continuity/{sub}", parsed.query)
             return
+        if path == "/api/vault/recall":
+            qs = urllib.parse.parse_qs(parsed.query)
+            q_val = (qs.get("q", [""])[0] or "").strip()
+            proj_val = (qs.get("project", [""])[0] or "").strip()
+            code, payload = _vault_recall_json(q_val, project=proj_val)
+            self._send_json(payload, code)
+            return
+
+        # Zoth AutoBot Governor bridge (:8192)
+        if path == "/api/autobot/overview":
+            qs = urllib.parse.parse_qs(parsed.query)
+            refresh_q = "?refresh=1" if qs.get("refresh", ["0"])[0] in {"1", "true", "yes"} else ""
+            code, payload = _autobot_proxy_json("GET", f"/api/overview{refresh_q}")
+            if isinstance(payload, dict) and isinstance(payload.get("sessions"), list):
+                sessions_all = payload["sessions"]
+                by_sid = {str(s.get("session_id") or ""): s for s in sessions_all if isinstance(s, dict)}
+                # Enrich handoffs with ETA / urgency fallbacks for seamless compatibility across v2.1 & v2.2 daemons
+                if isinstance(payload.get("handoffs"), list):
+                    for h in payload["handoffs"]:
+                        if not isinstance(h, dict):
+                            continue
+                        member_ids = h.get("session_ids") if isinstance(h.get("session_ids"), list) else []
+                        members = [by_sid[sid] for sid in member_ids if sid in by_sid]
+                        if h.get("min_eta_minutes") is None and members:
+                            etas: list[float] = []
+                            for m in members:
+                                eta_val = (m.get("context_window") or {}).get("est_minutes_to_compaction")
+                                if eta_val is not None:
+                                    etas.append(float(eta_val))
+                            if etas:
+                                h["min_eta_minutes"] = round(min(etas), 1)
+                        if not h.get("urgency"):
+                            fill_v = float(h.get("max_context_fill_pct") or 0.0)
+                            eta_v = h.get("min_eta_minutes")
+                            if h.get("pre_compaction_rescue") or fill_v >= 68.0 or (eta_v is not None and float(eta_v) <= 10.0):
+                                h["urgency"] = "CRITICAL"
+                            elif fill_v >= 45.0 or (eta_v is not None and float(eta_v) <= 30.0):
+                                h["urgency"] = "WARNING"
+                            else:
+                                h["urgency"] = "NOMINAL"
+                        h.setdefault("unify_action", "EVOLVE_BOT" if h.get("matched_bot") else "FORGE_BOT")
+                # Keep payload compact for mobile WebView while preserving top actionable + active windows
+                order = {"FORGE_BOT": 0, "EVOLVE_BOT": 1, "INCUBATING": 2, "ROUTE_EXISTING": 3, "HOLD_OBSERVE": 4}
+                ranked = sorted(
+                    sessions_all,
+                    key=lambda s: (
+                        0 if (s.get("handoff") or {}).get("cross_agent") else 1,
+                        order.get(str(s.get("decision") or ""), 5),
+                        0 if s.get("is_active") else 1,
+                        -float(s.get("composite_score") or 0.0),
+                    ),
+                )
+                payload["top_sessions"] = ranked[:8]
+            self._send_json(payload, code)
+            return
+
+        if path == "/api/autobot/timeline":
+            q_str = f"?{parsed.query}" if parsed.query else ""
+            code, payload = _autobot_proxy_json("GET", f"/api/timeline{q_str}")
+            self._send_json(payload, code)
+            return
 
         # Project Bots & Zoth Bolt (bolt.diy) bridges
         if path == "/api/bots" or path.startswith("/api/bots/"):
@@ -2360,6 +2917,115 @@ class ZothBotHandler(BaseHTTPRequestHandler):
         if path == "/api/continuity/resolve":
             raw = self._read_body_bytes()
             self._proxy_vault("POST", "/api/continuity/resolve", parsed.query, body=raw)
+            return
+
+        # Zoth AutoBot Governor proxy actions (:8192)
+        if path == "/api/autobot/handoffs/unify":
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            top_sid = str(body.get("top_session_id") or body.get("session_id") or "").strip()
+            entity = str(body.get("entity") or "").strip()
+            name = str(body.get("name") or "").strip()
+            if not top_sid and not entity and not name:
+                self._send_json(
+                    {"ok": False, "error": "handoff_target_required", "message": "Provide top_session_id or entity"},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            raw_rts_val = body.get("runtimes")
+            raw_rts: list[Any] = list(raw_rts_val) if isinstance(raw_rts_val, list) else []
+            runtimes = sorted({str(r).strip().lower() for r in raw_rts if str(r).strip()})
+            action = str(body.get("action") or "FORGE_BOT").strip().upper()
+            if action not in {"FORGE_BOT", "EVOLVE_BOT"}:
+                action = "FORGE_BOT"
+
+            autobot_synced = False
+            forged_bot_meta: dict[str, Any] = {}
+            autobot_resp: dict[str, Any] = {}
+            if top_sid:
+                ab_code, ab_payload = _autobot_proxy_json(
+                    "POST",
+                    "/api/forge",
+                    body={"session_id": top_sid, "action": action, "sync_to_bot_os": True},
+                    timeout=10.0,
+                )
+                autobot_resp = ab_payload if isinstance(ab_payload, dict) else {}
+                if 200 <= ab_code < 300 and autobot_resp.get("ok"):
+                    autobot_synced = True
+                    if isinstance(autobot_resp.get("bot"), dict):
+                        forged_bot_meta = dict(autobot_resp["bot"])
+
+            bot_slug = bot_registry.slugify(str(forged_bot_meta.get("id") or entity or name or top_sid))
+            bot_name = str(forged_bot_meta.get("name") or name or bot_slug.replace("-", " ").title()).strip()
+            rt_chain = " ↔ ".join(r.upper() for r in runtimes) if runtimes else "MULTI-RUNTIME"
+            eta_val = body.get("min_eta_minutes")
+            fill_val = body.get("max_context_fill_pct")
+            eta_parts: list[str] = []
+            if fill_val is not None:
+                eta_parts.append(f"peak {round(float(fill_val))}% CTX")
+            if eta_val is not None:
+                eta_parts.append(f"ETA ~{round(float(eta_val), 1)}m")
+            eta_suffix = f" ({', '.join(eta_parts)})" if eta_parts else ""
+
+            upsert_payload: dict[str, Any] = {
+                "id": bot_slug,
+                "name": bot_name,
+                "tagline": str(
+                    forged_bot_meta.get("tagline")
+                    or f"Unified Shared Project Bot ({rt_chain}) for {bot_name}"
+                ),
+                "project_path": str(forged_bot_meta.get("project_path") or body.get("project_path") or ""),
+                "domain": str(forged_bot_meta.get("domain") or body.get("domain") or ""),
+                "default_engine": str(forged_bot_meta.get("default_engine") or ("agy" if "agy" in runtimes else "hermes")),
+                "default_model": str(forged_bot_meta.get("default_model") or ""),
+                "keywords": list({*(forged_bot_meta.get("keywords") or []), bot_slug, *runtimes}),
+                "auto_created": True,
+            }
+            if forged_bot_meta.get("system_prompt"):
+                upsert_payload["system_prompt"] = str(forged_bot_meta["system_prompt"])
+
+            created, bot_summary = bot_registry.upsert_bot(upsert_payload)
+            mem_text = (
+                f"Unified Cross-Agent Handoff ({rt_chain}) for {bot_name}{eta_suffix} — "
+                f"shared bot:{bot_slug} memory active across runtimes."
+            )
+            handoff_mem = bot_registry.add_memory(
+                bot_summary["id"],
+                mem_text,
+                kind="decision",
+                pinned=True,
+                source="autobot-handoff",
+            )
+            refreshed_bot = bot_registry.get_bot(bot_summary["id"], include_memories=False) or bot_summary
+            self._send_json(
+                {
+                    "ok": True,
+                    "unified": True,
+                    "created": created,
+                    "action": action,
+                    "entity": entity or bot_slug,
+                    "runtimes": runtimes,
+                    "bot": refreshed_bot,
+                    "handoff_memory": handoff_mem,
+                    "autobot_synced": autobot_synced,
+                    "autobot_response": autobot_resp,
+                },
+                HTTPStatus.OK,
+            )
+            return
+
+        if path in {"/api/autobot/policy", "/api/autobot/forge", "/api/autobot/feedback"}:
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "invalid_json", "detail": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            sub = path.replace("/api/autobot/", "/api/", 1)
+            code, payload = _autobot_proxy_json("POST", sub, body=body, timeout=10.0)
+            self._send_json(payload, code)
             return
 
         # Project Bots & Zoth Bolt (bolt.diy) POST endpoints
