@@ -23,10 +23,46 @@ from typing import Any, Iterator
 
 HERMES_BIN = os.environ.get("ZOTH_HERMES_BIN", "/home/zoth/.local/bin/hermes")
 AGY_BIN = os.environ.get("ZOTH_AGY_BIN", "/home/zoth/.local/bin/agy")
+MUSE_BIN = os.environ.get("ZOTH_MUSE_BIN", "/home/zoth/.local/bin/muse")
 MAX_JOBS_RETAINED = 100
 
 _EFFORT_SUFFIX_RE = re.compile(r"-(low|medium|high|xhigh|max)$", re.IGNORECASE)
 _HERMES_SESSION_LINE_RE = re.compile(r"^(?:Session|session_id)\s*:\s*(\S+)\s*$")
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+_AGY_BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+
+_RECOVERABLE_SESSION_ERR_RE = re.compile(
+    r"conversation\s+[\"']?[^\"'\s]+[\"']?\s+not\s+found"
+    r"|session\s+[\"']?[^\"'\s]+[\"']?\s+not\s+found"
+    r"|creation overrides are unsupported on resume"
+    r"|resume retains gateway session policy",
+    re.IGNORECASE,
+)
+_RECOVERABLE_MODEL_ERR_RE = re.compile(
+    r"isn't available on\s+\S+|model\s+['\"][^'\"]+['\"]\s+not\s+found|unsupported\s+provider",
+    re.IGNORECASE,
+)
+
+
+def sanitize_session_id_for_engine(engine: str, session_id: str) -> str:
+    """Prevent cross-engine or nonexistent session IDs from crashing AGY or Hermes."""
+    sid = (session_id or "").strip()
+    if not sid:
+        return ""
+    eng = (engine or "").strip().lower()
+    if eng == "agy":
+        # AGY conversations are strictly UUIDs stored under ~/.gemini/antigravity-cli/brain/<uuid>
+        if not _UUID_RE.match(sid):
+            return ""
+        if _AGY_BRAIN_DIR.is_dir() and not (_AGY_BRAIN_DIR / sid).is_dir():
+            return ""
+        return sid
+    if eng == "hermes":
+        # Reject bare AGY UUIDs accidentally carried over when switching engines
+        if _UUID_RE.match(sid):
+            return ""
+        return sid
+    return sid
 
 
 def _test_mode_enabled() -> bool:
@@ -259,7 +295,7 @@ class AgentRunner:
         on_complete: Any = None,
     ) -> AgentJob:
         eng = (engine or "hermes").strip().lower()
-        if eng not in {"hermes", "agy", "cove"}:
+        if eng not in {"hermes", "agy", "muse", "cove"}:
             raise ValueError(f"Unsupported engine: {eng}")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string")
@@ -440,15 +476,18 @@ class AgentRunner:
         """Return (argv, stdin_payload). Uses argv arrays only — zero shell injection."""
         if engine == "hermes":
             binary = HERMES_BIN if Path(HERMES_BIN).exists() else (shutil.which("hermes") or HERMES_BIN)
+            clean_sid = sanitize_session_id_for_engine("hermes", session_id)
             cmd = [binary, "chat", "--query-file", "-", "--oneshot", "--format", "stream-json"]
-            if model:
-                cmd.extend(["-m", model])
-            if provider and provider not in {"agy", "cove"}:
-                cmd.extend(["--provider", provider])
+            if clean_sid:
+                # Hermes rejects -m/--provider creation overrides when resuming an existing session
+                cmd.extend(["--resume", clean_sid])
+            else:
+                if model:
+                    cmd.extend(["-m", model])
+                if provider and provider not in {"agy", "cove"}:
+                    cmd.extend(["--provider", provider])
             if effort and effort not in {"auto", "default"}:
                 cmd.extend(["--reasoning", effort])
-            if session_id:
-                cmd.extend(["--resume", session_id])
             if image_path and Path(image_path).is_file():
                 cmd.extend(["--image", image_path])
             return cmd, prompt
@@ -456,6 +495,7 @@ class AgentRunner:
         if engine == "agy":
             binary = AGY_BIN if Path(AGY_BIN).exists() else (shutil.which("agy") or AGY_BIN)
             resolved_model, resolved_effort = resolve_agy_model_and_effort(model, effort)
+            clean_sid = sanitize_session_id_for_engine("agy", session_id)
             effective_prompt = prompt
             if image_path and Path(image_path).is_file():
                 effective_prompt = f"[Attached local file: {image_path}]\n\n{prompt}"
@@ -475,8 +515,21 @@ class AgentRunner:
                 expanded = str(Path(extra_dir).expanduser())
                 if Path(expanded).is_dir():
                     cmd.extend(["--add-dir", expanded])
-            if session_id:
-                cmd.extend(["--conversation", session_id])
+            if clean_sid:
+                cmd.extend(["--conversation", clean_sid])
+            return cmd, None
+
+        if engine == "muse":
+            binary = MUSE_BIN if Path(MUSE_BIN).exists() else (shutil.which("muse") or MUSE_BIN)
+            effective_prompt = prompt
+            if image_path and Path(image_path).is_file():
+                effective_prompt = f"[Attached local file: {image_path}]\n\n{prompt}"
+            cmd = [binary, "exec", "--yolo", "--json"]
+            if model and model not in {"auto", "default", "muse-spark-1.3"}:
+                cmd.extend(["--model", model])
+            if effort and effort not in {"auto", "default"}:
+                cmd.extend(["--reasoning-effort", effort])
+            cmd.append(effective_prompt)
             return cmd, None
 
         raise ValueError(f"Unknown backend engine: {engine}")
@@ -492,9 +545,10 @@ class AgentRunner:
             job.resolved_session_id = sess_match.group(1).strip()
             return
 
-        # Ignore benign AGY CLI warnings printed to stdout
-        if stripped.startswith("warning:"):
-            job.emit("status", {"status": "warning", "message": stripped[:240]})
+        # Ignore benign AGY / Muse CLI info lines printed to stdout
+        if stripped.startswith("warning:") or stripped.startswith("muse:"):
+            if stripped.startswith("warning:"):
+                job.emit("status", {"status": "warning", "message": stripped[:240]})
             return
 
         try:
@@ -516,6 +570,49 @@ class AgentRunner:
                 job.resolved_session_id = val.strip()
 
         ev_type = str(obj.get("type") or obj.get("event") or "").lower()
+
+        # --- Meta Muse Code NDJSON stream (`payload_type` envelope) ---
+        payload_type = str(obj.get("payload_type") or "")
+        if payload_type:
+            stream_meta = obj.get("stream")
+            if isinstance(stream_meta, dict) and stream_meta.get("kind") == "session" and stream_meta.get("id"):
+                job.resolved_session_id = str(stream_meta["id"])
+            mpayload = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+            if payload_type == "run.model.configured":
+                if mpayload.get("model_id"):
+                    job.model = str(mpayload["model_id"])
+                job.emit("status", {"status": "init", "model": job.model, "session_id": job.resolved_session_id})
+                return
+            if payload_type == "run.output.delta":
+                delta = mpayload.get("text")
+                if isinstance(delta, str) and delta:
+                    job._streamed_text = True
+                    job.emit("chunk", {"text": delta})
+                return
+            if payload_type == "run.usage":
+                models_u = mpayload.get("models")
+                if isinstance(models_u, list) and models_u and isinstance(models_u[0], dict):
+                    u0 = models_u[0]
+                    job.usage = {
+                        "input_tokens": int(u0.get("input_tokens") or 0),
+                        "output_tokens": int(u0.get("output_tokens") or 0),
+                        "reasoning_tokens": int(u0.get("reasoning_tokens") or 0),
+                    }
+                return
+            if payload_type in {"task.lifecycle.started", "task.lifecycle.completed"}:
+                ev_inner = mpayload.get("event") if isinstance(mpayload.get("event"), dict) else {}
+                tkind = str(ev_inner.get("task_kind") or ev_inner.get("operation") or "")
+                if tkind and not tkind.startswith(("model.", "reminder.")):
+                    job.emit("tool", {
+                        "name": tkind,
+                        "status": "done" if payload_type.endswith("completed") else "running",
+                        "detail": tkind,
+                        "raw_type": payload_type,
+                    })
+                return
+            if "error" in payload_type or mpayload.get("error"):
+                job.emit("error", {"message": str(mpayload.get("error") or mpayload.get("message") or payload_type)})
+            return
 
         # --- AGY CLI native stream-json schema (`init`, `step_update`, `result`) ---
         if ev_type == "init" and isinstance(obj.get("init"), dict):
@@ -678,20 +775,6 @@ class AgentRunner:
             if job.engine == "cove":
                 backend_engine, backend_model, effective_prompt = self._resolve_cove_execution(job, prompt)
 
-            cmd, stdin_payload = self._build_command(
-                engine=backend_engine,
-                model=backend_model,
-                provider=job.provider if backend_engine == "hermes" else "",
-                effort=job.effort,
-                mode=job.mode,
-                sandbox=job.sandbox,
-                auto_approve=job.auto_approve,
-                add_dirs=job.add_dirs,
-                session_id=job.session_id,
-                image_path=job.image_path,
-                prompt=effective_prompt,
-            )
-
             env = os.environ.copy()
             env.setdefault("PYTHONUNBUFFERED", "1")
             env.setdefault("NO_COLOR", "1")
@@ -700,50 +783,96 @@ class AgentRunner:
             if not Path(resolved_cwd).is_dir():
                 resolved_cwd = str(Path.home())
 
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE if stdin_payload is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                cwd=resolved_cwd,
-                env=env,
-                start_new_session=True,
-            )
-            with job._cond:
-                job._proc = proc
+            def _execute_once(run_model: str, run_provider: str, run_sid: str) -> tuple[int, list[str], list[str]]:
+                cmd, stdin_payload = self._build_command(
+                    engine=backend_engine,
+                    model=run_model,
+                    provider=run_provider if backend_engine == "hermes" else "",
+                    effort=job.effort,
+                    mode=job.mode,
+                    sandbox=job.sandbox,
+                    auto_approve=job.auto_approve,
+                    add_dirs=job.add_dirs,
+                    session_id=run_sid,
+                    image_path=job.image_path,
+                    prompt=effective_prompt,
+                )
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE if stdin_payload is not None else subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    cwd=resolved_cwd,
+                    env=env,
+                    start_new_session=True,
+                )
+                with job._cond:
+                    job._proc = proc
 
-            if stdin_payload is not None and proc.stdin is not None:
-                try:
-                    proc.stdin.write(stdin_payload)
-                    proc.stdin.close()
-                except BrokenPipeError:
-                    pass
+                if stdin_payload is not None and proc.stdin is not None:
+                    try:
+                        proc.stdin.write(stdin_payload)
+                        proc.stdin.close()
+                    except BrokenPipeError:
+                        pass
 
-            stderr_lines: list[str] = []
+                err_lines: list[str] = []
+                out_tail: list[str] = []
 
-            def _drain_stderr() -> None:
-                if proc.stderr is None:
-                    return
-                for err_line in proc.stderr:
-                    stderr_lines.append(err_line)
-                    if len(stderr_lines) > 50:
-                        stderr_lines.pop(0)
+                def _drain_stderr() -> None:
+                    if proc.stderr is None:
+                        return
+                    for err_line in proc.stderr:
+                        err_lines.append(err_line)
+                        if len(err_lines) > 50:
+                            err_lines.pop(0)
 
-            stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
-            stderr_thread.start()
+                stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+                stderr_thread.start()
 
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    if job._cancel_requested:
-                        break
-                    self._handle_stream_line(job, line)
+                if proc.stdout is not None:
+                    for line in proc.stdout:
+                        if job._cancel_requested:
+                            break
+                        out_tail.append(line)
+                        if len(out_tail) > 25:
+                            out_tail.pop(0)
+                        self._handle_stream_line(job, line)
 
-            rc = proc.wait()
-            stderr_thread.join(timeout=1.0)
+                code = proc.wait()
+                stderr_thread.join(timeout=1.0)
+                return code, err_lines, out_tail
+
+            run_sid = sanitize_session_id_for_engine(backend_engine, job.session_id)
+            if job.session_id and not run_sid:
+                job.session_id = ""
+                job.emit("status", {"status": "recovered", "message": "Started fresh conversation for switched engine"})
+
+            rc, stderr_lines, stdout_tail = _execute_once(backend_model, job.provider, run_sid)
+
+            # Automatic self-healing retry if a stale conversation ID or unavailable provider/model failed
+            if rc != 0 and not job._cancel_requested:
+                combined_diag = "".join(stderr_lines[-12:]) + "\n" + "".join(stdout_tail[-12:])
+                session_err = bool(_RECOVERABLE_SESSION_ERR_RE.search(combined_diag))
+                model_err = bool(_RECOVERABLE_MODEL_ERR_RE.search(combined_diag))
+                if (session_err and run_sid) or (model_err and (backend_model or job.provider)):
+                    retry_sid = "" if session_err else run_sid
+                    retry_model = "" if model_err else backend_model
+                    retry_prov = "" if model_err else job.provider
+                    reason = "stale conversation" if session_err else "unavailable provider/model"
+                    # Drop error/failed chunks from the first attempt before cleanly retrying
+                    with job._cond:
+                        job.events = [e for e in job.events if e.get("type") not in {"chunk", "error"}]
+                        job._streamed_text = False
+                        if session_err:
+                            job.session_id = ""
+                            job.resolved_session_id = ""
+                    job.emit("status", {"status": "recovered", "message": f"Auto-recovered ({reason}) — retrying fresh…"})
+                    rc, stderr_lines, stdout_tail = _execute_once(retry_model, retry_prov, retry_sid)
 
             if job._cancel_requested:
                 if job.finished_at is None:

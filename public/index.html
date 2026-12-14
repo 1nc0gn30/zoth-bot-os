@@ -26,7 +26,7 @@
         <div class="brand-mark" aria-hidden="true">Z</div>
         <div class="brand-copy">
           <div class="brand-title">ZOTH BOT</div>
-          <div class="brand-sub">DECK · v2.2.0</div>
+          <div class="brand-sub">DECK · v2.4.0</div>
         </div>
       </div>
 
@@ -40,28 +40,33 @@
           <span class="tab-index">01</span>
           <span class="tab-name">Chat</span>
         </button>
-        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="bots">
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="hud">
           <span class="tab-index">02</span>
+          <span class="tab-name">Fleet HUD</span>
+          <span class="hud-nav-badge is-hidden" id="rail-hud-badge" aria-label="Active agents"></span>
+        </button>
+        <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="bots">
+          <span class="tab-index">03</span>
           <span class="tab-name">Project Bots</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="bolt">
-          <span class="tab-index">03</span>
+          <span class="tab-index">04</span>
           <span class="tab-name">Zoth Bolt</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="convos">
-          <span class="tab-index">04</span>
+          <span class="tab-index">05</span>
           <span class="tab-name">Convos</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="social">
-          <span class="tab-index">05</span>
+          <span class="tab-index">06</span>
           <span class="tab-name">Social</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="cove">
-          <span class="tab-index">06</span>
+          <span class="tab-index">07</span>
           <span class="tab-name">Cove</span>
         </button>
         <button class="rail-tab" type="button" role="tab" aria-selected="false" data-tab="system">
-          <span class="tab-index">07</span>
+          <span class="tab-index">08</span>
           <span class="tab-name">System</span>
         </button>
       </nav>
@@ -126,6 +131,7 @@
                 <div class="segmented" role="group" aria-label="Select engine" id="engine-switcher">
                   <button class="seg-btn is-active" type="button" data-engine="hermes">Hermes</button>
                   <button class="seg-btn" type="button" data-engine="agy">AGY</button>
+                  <button class="seg-btn" type="button" data-engine="muse">Muse</button>
                   <button class="seg-btn" type="button" data-engine="cove">Cove</button>
                 </div>
 
@@ -225,7 +231,7 @@
             <div class="chat-feed" id="chat-feed" aria-live="polite">
               <div class="chat-empty" id="chat-empty">
                 <div class="eyebrow">01 · MULTI-ENGINE COMMAND</div>
-                <h1>Hermes, AGY &amp; Cove in one deck.</h1>
+                <h1>Hermes, AGY, Muse &amp; Cove in one deck.</h1>
                 <p>Select an engine and model above, dictate by voice, attach phone media, or resume any Chronicle Vault session.</p>
                 <div class="quick-prompts">
                   <button class="quick-chip" type="button" data-prompt="Sync Chronicle Vault and give me a concise daemon fleet status brief.">Sync Vault &amp; Status</button>
@@ -286,11 +292,280 @@
           </div>
         </section>
 
-        <!-- 02 · PROJECT BOTS & TAGGED MEMORIES -->
+        <!-- 02 · LIVE AGENT FLEET & HARDWARE HUD -->
+        <section class="view" id="view-hud" role="tabpanel" aria-label="Live Agent Fleet HUD">
+          <div class="view-header">
+            <div>
+              <div class="eyebrow">02 · MISSION CONTROL</div>
+              <h1 class="view-title">Live Agent Fleet &amp; Hardware HUD</h1>
+            </div>
+            <div class="header-actions hud-header-actions">
+              <button class="pill-btn is-active" type="button" id="hud-autopoll-btn" aria-pressed="true" title="Auto-refresh every 4 seconds while viewing HUD">Live 4s</button>
+              <button class="ghost-btn ghost-btn--sm" type="button" id="hud-refresh-btn">↻ Refresh</button>
+              <button class="ghost-btn ghost-btn--sm" type="button" id="hud-broadcast-toggle-btn">Broadcast</button>
+              <button class="btn-primary ghost-btn--sm" type="button" id="hud-spawn-toggle-btn">+ Spawn / Resume</button>
+            </div>
+          </div>
+
+          <!-- Attention / Action Queue Banner (auto-shown when agents need trust/approval/hardware action) -->
+          <div class="hud-attention-bar is-hidden" id="hud-attention-bar" role="status" aria-live="polite"></div>
+
+          <!-- Collapsible Fleet Broadcast Drawer -->
+          <section class="card hud-broadcast-card is-hidden" id="hud-broadcast-card" aria-label="Broadcast Prompt to Fleet">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow">FLEET BROADCAST</span>
+                <h2 class="card-title">Dispatch Instruction to Multiple Agents</h2>
+              </div>
+              <button class="ghost-btn ghost-btn--sm" type="button" id="hud-broadcast-close-btn">Close</button>
+            </div>
+            <form class="hud-broadcast-form" id="hud-broadcast-form">
+              <div class="hud-broadcast-row">
+                <select class="select-control select-control--sm" id="hud-broadcast-scope" aria-label="Broadcast target scope" style="max-width:210px;">
+                  <option value="idle">All Idle AI Agents</option>
+                  <option value="agy">All AGY Agents</option>
+                  <option value="muse">All Muse Agents</option>
+                  <option value="hermes">All Hermes Agents</option>
+                  <option value="all">All AI Agents (AGY+Muse+Hermes)</option>
+                </select>
+                <input class="text-input text-input--sm" id="hud-broadcast-input" type="text" placeholder="e.g. Give a crisp status update and push any verified commits…" autocomplete="off" style="flex:1 1 240px;">
+                <button class="btn-primary ghost-btn--sm" type="submit" id="hud-broadcast-send-btn">Send Broadcast</button>
+              </div>
+            </form>
+          </section>
+
+          <!-- 4-KPI Telemetry Strip -->
+          <div class="hud-kpi-grid" aria-label="Fleet telemetry summary">
+            <div class="hud-kpi-card">
+              <span class="eyebrow">KONSOLE AGENTS</span>
+              <div class="hud-kpi-value" id="hud-kpi-total">—</div>
+              <div class="hud-kpi-sub" id="hud-kpi-runtimes">AGY · Muse · Hermes</div>
+            </div>
+            <div class="hud-kpi-card hud-kpi-card--active">
+              <span class="eyebrow">EXECUTING NOW</span>
+              <div class="hud-kpi-value" id="hud-kpi-working">—</div>
+              <div class="hud-kpi-sub" id="hud-kpi-idle">Idle &amp; attention counts</div>
+            </div>
+            <div class="hud-kpi-card">
+              <span class="eyebrow">USB &amp; ADB HARDWARE</span>
+              <div class="hud-kpi-value" id="hud-kpi-hw">—</div>
+              <div class="hud-kpi-sub" id="hud-kpi-hw-sub">Serial boards &amp; XR headsets</div>
+            </div>
+            <div class="hud-kpi-card">
+              <span class="eyebrow">COMPANION APPS</span>
+              <div class="hud-kpi-value" id="hud-kpi-surfaces">—</div>
+              <div class="hud-kpi-sub" id="hud-kpi-updated">Last poll: —</div>
+            </div>
+          </div>
+
+          <!-- Collapsible Spawn / Resume Agent Drawer -->
+          <section class="card hud-spawn-card is-hidden" id="hud-spawn-card" aria-label="Spawn or resume agent in Konsole">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow">KONSOLE LAUNCHER</span>
+                <h2 class="card-title">Spawn New Agent or Resume Past Session</h2>
+              </div>
+              <button class="ghost-btn ghost-btn--sm" type="button" id="hud-spawn-close-btn">Close</button>
+            </div>
+            <div class="hud-spawn-split">
+              <form class="hud-spawn-form" id="hud-spawn-form">
+                <div class="hud-form-row">
+                  <label class="field-group">
+                    <span class="meta-label">RUNTIME</span>
+                    <select class="select-control" id="hud-spawn-runtime">
+                      <option value="agy">AGY (Gemini 4 Neon · Auto)</option>
+                      <option value="muse">Meta Muse Code (YOLO)</option>
+                      <option value="hermes">Hermes Agent (YOLO)</option>
+                    </select>
+                  </label>
+                  <label class="field-group">
+                    <span class="meta-label">TAB TITLE</span>
+                    <input class="text-input" id="hud-spawn-title" type="text" placeholder="e.g. AGY · ESP32 Wardrive" autocomplete="off">
+                  </label>
+                </div>
+                <div class="hud-form-row">
+                  <label class="field-group">
+                    <span class="meta-label">WORKING DIRECTORY</span>
+                    <input class="text-input" id="hud-spawn-cwd" type="text" list="hud-cwd-presets" value="/home/zoth" autocomplete="off">
+                    <datalist id="hud-cwd-presets">
+                      <option value="/home/zoth"></option>
+                      <option value="/home/zoth/NullAITech/zoth-bot-os"></option>
+                      <option value="/home/zoth/NullAITech/zoth-lattice-bot"></option>
+                      <option value="/home/zoth/NullAITech/neowardrive"></option>
+                      <option value="/home/zoth/NullAITech/zoth-studio-v2"></option>
+                      <option value="/home/zoth/NullAITech/zoth-autobot"></option>
+                      <option value="/home/zoth/NullAITech/zoth-redblue-arena"></option>
+                      <option value="/home/zoth/world-of-zoth"></option>
+                    </datalist>
+                  </label>
+                  <label class="field-group">
+                    <span class="meta-label">RESUME ID (OPTIONAL)</span>
+                    <input class="text-input" id="hud-spawn-resume" type="text" placeholder="Leave blank for new session" autocomplete="off">
+                  </label>
+                </div>
+                <label class="field-group">
+                  <span class="meta-label">INITIAL TASK / CONTINUATION PROMPT</span>
+                  <textarea class="text-input hud-textarea" id="hud-spawn-prompt" rows="2" placeholder="Describe what this agent should start working on…"></textarea>
+                </label>
+                <div class="hud-form-actions">
+                  <label class="hud-check-label">
+                    <input type="checkbox" id="hud-spawn-focus">
+                    <span>Switch Konsole focus to new tab</span>
+                  </label>
+                  <button class="btn-primary ghost-btn--sm" type="submit" id="hud-spawn-submit-btn">Launch Konsole Tab</button>
+                </div>
+              </form>
+
+              <div class="hud-resumable-panel">
+                <div class="panel-head" style="margin-bottom:8px;">
+                  <span class="eyebrow">RECENT SESSIONS (ONE-CLICK RESUME)</span>
+                  <span class="count-pill" id="hud-resumable-count">0</span>
+                </div>
+                <div class="hud-resumable-list" id="hud-resumable-list">
+                  <div class="empty-inline">Scanning recent sessions…</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Filter & Search Bar -->
+          <div class="hud-filter-bar">
+            <div class="hud-filter-pills" id="hud-filter-pills" role="group" aria-label="Filter agents">
+              <button class="pill-btn is-active" type="button" data-hud-filter="all">All</button>
+              <button class="pill-btn" type="button" data-hud-filter="working">Working</button>
+              <button class="pill-btn" type="button" data-hud-filter="idle">Idle</button>
+              <button class="pill-btn" type="button" data-hud-filter="attention">Attention</button>
+              <button class="pill-btn" type="button" data-hud-filter="agy">AGY</button>
+              <button class="pill-btn" type="button" data-hud-filter="muse">Muse</button>
+              <button class="pill-btn" type="button" data-hud-filter="hermes">Hermes</button>
+            </div>
+            <input type="search" id="hud-search-input" class="text-input text-input--sm hud-search-input" placeholder="Filter by tab, repo, or output…" autocomplete="off" aria-label="Filter live agents">
+          </div>
+
+          <!-- Master-Detail Live Agent Deck -->
+          <div class="hud-deck-split">
+            <!-- Left: Active Konsole Agent Roster -->
+            <section class="card hud-roster-card" aria-label="Active Konsole Agents">
+              <div class="panel-head">
+                <span class="eyebrow">ACTIVE KONSOLE TABS</span>
+                <span class="count-pill" id="hud-roster-count">0</span>
+              </div>
+              <div class="hud-agent-list" id="hud-agent-list">
+                <div class="empty-inline">Scanning Konsole fleet…</div>
+              </div>
+            </section>
+
+            <!-- Right: Live Terminal Inspector & Direct Command Dispatcher -->
+            <section class="card hud-inspector-card" id="hud-inspector-card" aria-label="Live Agent Terminal Inspector">
+              <div class="hud-inspector-head">
+                <div class="hud-inspector-title-wrap">
+                  <div class="hud-inspector-badges" id="hud-inspector-badges">
+                    <span class="eyebrow">SELECT AN AGENT TAB</span>
+                  </div>
+                  <h2 class="card-title" id="hud-inspector-title">No agent selected</h2>
+                  <div class="hud-inspector-meta" id="hud-inspector-meta">Click any agent card on the left to inspect its live Konsole screen and send instructions.</div>
+                </div>
+                <div class="hud-inspector-actions" id="hud-inspector-actions">
+                  <button class="ghost-btn ghost-btn--sm" type="button" data-hud-act="focus" title="Bring this tab to the front in Konsole">Focus</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" data-hud-act="enter" title="Send Enter (confirm trust/approval prompt)">Enter</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" data-hud-act="escape" title="Send Escape (interrupt current turn or trigger Muse queue)">Esc</button>
+                  <button class="ghost-btn ghost-btn--sm hud-btn-danger-ghost" type="button" data-hud-act="ctrl_c" title="Send Ctrl+C to foreground process">Ctrl+C</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="hud-poll-screen-btn" title="Poll terminal output now">↻</button>
+                </div>
+              </div>
+
+              <div class="hud-terminal-bar">
+                <span class="meta-label" id="hud-terminal-lines">LIVE TERMINAL VIEWPORT</span>
+                <div class="hud-terminal-bar-right">
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="hud-copy-conv-btn" title="Copy conversation or session ID">Copy ID</button>
+                  <label class="hud-check-label">
+                    <input type="checkbox" id="hud-autoscroll-check" checked>
+                    <span>Auto-scroll</span>
+                  </label>
+                </div>
+              </div>
+
+              <pre class="hud-terminal-pre" id="hud-terminal-pre">Select an agent card to stream its live Konsole viewport…</pre>
+
+              <!-- Direct Prompt / Instruction Dispatcher -->
+              <form class="hud-send-form" id="hud-send-form">
+                <div class="hud-quick-chips" id="hud-quick-chips" role="group" aria-label="Quick agent commands">
+                  <button class="pill-btn" type="button" data-hud-preset="Give a concise status update on what you completed and what is next.">Status update</button>
+                  <button class="pill-btn" type="button" data-hud-preset="Continue working on the remaining open items and verify all tests and visuals before finishing.">Continue</button>
+                  <button class="pill-btn" type="button" data-hud-preset="Run the full test suite and visual verification loop now and report exact results.">Run tests</button>
+                  <button class="pill-btn" type="button" data-hud-preset="Verify git status, commit your clean verified changes, and push to origin.">Commit &amp; push</button>
+                </div>
+                <div class="hud-send-row">
+                  <label class="sr-only" for="hud-send-input">Send instruction to selected agent</label>
+                  <textarea class="text-input hud-send-input" id="hud-send-input" rows="2" placeholder="Send a live prompt or instruction directly into the selected agent tab…" autocomplete="off"></textarea>
+                  <button class="btn-primary hud-send-btn" type="submit" id="hud-send-btn">Send</button>
+                </div>
+              </form>
+            </section>
+          </div>
+
+          <!-- Hardware Boards & Companion Web Surfaces -->
+          <div class="hud-bottom-grid">
+            <section class="card" aria-label="Plugged-in Hardware Boards and ADB Devices">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">HARDWARE &amp; SERIAL TELEMETRY</span>
+                  <h2 class="card-title">Connected USB Boards &amp; XR / ADB</h2>
+                </div>
+                <span class="count-pill" id="hud-hw-pill">0</span>
+              </div>
+              <div class="hud-hw-list" id="hud-hardware-list">
+                <div class="empty-inline">Probing /dev/ttyUSB*, /dev/ttyACM*, and ADB…</div>
+              </div>
+            </section>
+
+            <section class="card" aria-label="Live Local Companion Web Surfaces">
+              <div class="panel-head">
+                <div>
+                  <span class="eyebrow">LOCAL &amp; TAILSCALE SURFACES</span>
+                  <h2 class="card-title">Companion Apps &amp; Daemons</h2>
+                </div>
+                <span class="count-pill" id="hud-surfaces-pill">0/0</span>
+              </div>
+              <div class="hud-surfaces-grid" id="hud-surfaces-grid">
+                <div class="empty-inline">Probing companion web apps…</div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Storage & Cloud Drives (NVMe · ZOTH_DEV · My Passport · Google Drive) -->
+          <section class="card hud-storage-card" aria-label="Storage and Cloud Drives">
+            <div class="panel-head">
+              <div>
+                <span class="eyebrow">STORAGE &amp; CLOUD DRIVES</span>
+                <h2 class="card-title">Local NVMe, My Passport &amp; Google Drive</h2>
+              </div>
+              <div class="hud-header-actions">
+                <button class="ghost-btn ghost-btn--sm" type="button" id="hud-backup-passport-btn">Backup → Passport</button>
+                <button class="ghost-btn ghost-btn--sm" type="button" id="hud-backup-both-btn">Sync → Passport + Drive</button>
+              </div>
+            </div>
+            <div class="hud-storage-grid" id="hud-storage-grid">
+              <div class="empty-inline">Inspecting local drives, My Passport, and gdrive20tb:…</div>
+            </div>
+            <div class="hud-drive-browser is-hidden" id="hud-drive-browser">
+              <div class="hud-drive-browser-head">
+                <span class="eyebrow" id="hud-browser-crumb">DRIVE BROWSER</span>
+                <div class="hud-header-actions">
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="hud-browser-up-btn">↑ Up</button>
+                  <button class="ghost-btn ghost-btn--sm" type="button" id="hud-browser-close-btn">Close</button>
+                </div>
+              </div>
+              <div class="hud-browser-list" id="hud-browser-list"></div>
+            </div>
+          </section>
+        </section>
+
+        <!-- 03 · PROJECT BOTS & TAGGED MEMORIES -->
         <section class="view" id="view-bots" role="tabpanel" aria-label="Project Bots and Tagged Memories">
           <div class="view-header">
             <div>
-              <div class="eyebrow">02 · DEDICATED PROJECT BOTS</div>
+              <div class="eyebrow">03 · DEDICATED PROJECT BOTS</div>
               <h1 class="view-title">Auto-Spawned Bots &amp; Tagged Memories</h1>
             </div>
             <div class="header-actions">
@@ -1067,7 +1342,7 @@
                   <span class="eyebrow">IN-APP SELF-UPDATE &amp; ANDROID OTA</span>
                   <h2 class="card-title">Update Zoth Bot OS Directly From App</h2>
                 </div>
-                <span class="status-pill is-ok" id="app-update-pill">v2.2.0</span>
+                <span class="status-pill is-ok" id="app-update-pill">v2.4.0</span>
               </div>
               <div class="update-meta-row" id="app-update-meta">
                 <span>Checking installed shell vs host release…</span>
@@ -1087,11 +1362,11 @@
               <div class="inline-result is-hidden" id="app-update-result" role="status"></div>
             </section>
 
-            <!-- Android Native Shell Capabilities & Controls (v2.2.0) -->
+            <!-- Android Native Shell Capabilities & Controls (v2.4.0) -->
             <section class="card native-shell-card fleet-card--full" id="native-shell-card" aria-label="Android Native Shell Capabilities">
               <div class="panel-head">
                 <div>
-                  <span class="eyebrow">ANDROID NATIVE SHELL · v2.2.0</span>
+                  <span class="eyebrow">ANDROID NATIVE SHELL · v2.4.0</span>
                   <h2 class="card-title">Mobile Hardware Bridge &amp; Controls</h2>
                 </div>
                 <span class="status-pill" id="native-shell-pill">WEB MODE</span>
@@ -1147,7 +1422,7 @@
                       <span class="eyebrow">ANDROID NATIVE SHELL</span>
                       <div class="apk-desc">Direct install · Tailscale PWA wrapper</div>
                     </div>
-                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v2.2.0.apk" download="zoth-bot-os-v2.2.0.apk">Download Android APK v2.2.0</a>
+                    <a class="btn-primary apk-download-btn" id="apk-download-link" href="/zoth-bot-os-v2.4.0.apk" download="zoth-bot-os-v2.4.0.apk">Download Android APK v2.4.0</a>
                   </div>
                 </div>
               </div>
@@ -1268,7 +1543,7 @@
               <div class="inline-result is-hidden" id="host-action-result" role="status"></div>
             </section>
 
-            <!-- Live Host Daemon Log Viewer (v2.2.0) -->
+            <!-- Live Host Daemon Log Viewer (v2.4.0) -->
             <section class="card host-logs-card fleet-card--full" id="host-logs-card" aria-label="Live Host Daemon Log Viewer">
               <div class="panel-head">
                 <div>
@@ -1330,13 +1605,22 @@
       </main>
     </div>
 
-    <!-- Mobile Fixed Bottom Thumb-Zone 7-Tab Bar -->
-    <nav class="bottom-nav bottom-nav--7" role="tablist" aria-label="Mobile navigation">
+    <!-- Mobile Fixed Bottom Thumb-Zone 8-Tab Bar -->
+    <nav class="bottom-nav bottom-nav--8" role="tablist" aria-label="Mobile navigation">
       <button class="bottom-tab is-active" type="button" role="tab" aria-selected="true" data-tab="chat">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
         </svg>
         <span>Chat</span>
+      </button>
+      <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="hud">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+          <path d="M14 17.5h7M17.5 14v7"/>
+        </svg>
+        <span>HUD</span>
       </button>
       <button class="bottom-tab" type="button" role="tab" aria-selected="false" data-tab="bots">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

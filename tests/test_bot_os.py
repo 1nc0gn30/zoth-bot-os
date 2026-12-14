@@ -87,7 +87,7 @@ def test_health_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "2.2.0"
+    assert data["version"] == "2.4.0"
     assert "tailscale_url" in data
 
 
@@ -265,7 +265,7 @@ def test_system_status_endpoint(live_server: str) -> None:
     assert status == 200
     assert data["ok"] is True
     assert data["service"] == "zoth-bot-os"
-    assert data["version"] == "2.2.0"
+    assert data["version"] == "2.4.0"
     assert isinstance(data.get("services"), list) and len(data["services"]) >= 5
     assert isinstance(data.get("modules"), dict)
     assert data["modules"]["social_engine"] is True
@@ -417,7 +417,7 @@ def test_system_telemetry_endpoint(live_server: str) -> None:
     status, data = _http_json(live_server, "/api/system/telemetry")
     assert status == 200
     assert data["ok"] is True
-    assert data["version"] == "2.2.0"
+    assert data["version"] == "2.4.0"
     assert isinstance(data.get("ram"), dict)
     assert data["ram"]["available"] is True
     assert data["ram"]["total_mb"] > 0
@@ -556,7 +556,7 @@ def test_macros_list_endpoint(live_server: str) -> None:
     st, data = _http_json(live_server, "/api/macros")
     assert st == 200
     assert data["ok"] is True
-    assert data["version"] == "2.2.0"
+    assert data["version"] == "2.4.0"
     ids = {m["id"] for m in data["macros"]}
     assert ids == {"fleet-health", "cove-summary", "social-queue", "comfy-status", "bolt-status", "bots-summary", "autobot-governor"}
 
@@ -875,9 +875,9 @@ def test_app_version_update_signal_and_cove_ping(live_server: str) -> None:
     st, ver = _http_json(live_server, "/api/app/version")
     assert st == 200
     assert ver["ok"] is True
-    assert ver["server_version"] == "2.2.0"
-    assert ver["apk_version"] == "2.2.0"
-    assert ver["apk_version_code"] == 14
+    assert ver["server_version"] == "2.4.0"
+    assert ver["apk_version"] == "2.4.0"
+    assert ver["apk_version_code"] == 16
     assert ver["apk_url"].endswith(".apk")
 
     ust, ures = _http_json(live_server, "/api/app/update", method="POST", body={"action": "rebuild-apk"})
@@ -988,7 +988,7 @@ def test_system_logs_allowlist_and_filter(live_server: str) -> None:
 def test_system_telemetry_history_ring_buffer(live_server: str) -> None:
     st, tel = _http_json(live_server, "/api/system/telemetry")
     assert st == 200 and tel["ok"] is True
-    assert tel["version"] == "2.2.0"
+    assert tel["version"] == "2.4.0"
     assert isinstance(tel.get("history"), list) and len(tel["history"]) >= 1
     first = tel["history"][0]
     assert "ts" in first and "ram_pct" in first
@@ -1006,8 +1006,8 @@ def test_android_v210_native_shell_contract_and_web_hooks() -> None:
     app_js = (root / "public/app.js").read_text(encoding="utf-8")
     index_html = (root / "public/index.html").read_text(encoding="utf-8")
 
-    assert 'versionName "2.2.0"' in gradle
-    assert "versionCode 14" in gradle
+    assert 'versionName "2.4.0"' in gradle
+    assert "versionCode 16" in gradle
 
     # Manifest declares v2.1.0 native components, foreground keep-alive, PROCESS_TEXT & Android 11+ <queries>
     for token in (
@@ -1095,8 +1095,8 @@ def test_android_v210_native_shell_contract_and_web_hooks() -> None:
     assert 'id="active-jobs-bar"' in index_html
     assert 'id="autobot-governor-card"' in index_html
     assert "loadAutoBotGovernor" in app_js
-    assert "DECK · v2.2.0" in index_html
-    assert "zoth-bot-os-v2.2.0.apk" in index_html
+    assert "DECK · v2.4.0" in index_html
+    assert "zoth-bot-os-v2.4.0.apk" in index_html
 
 
 def test_autobot_governor_bridge_endpoints_macro_logs_and_offline_fallback(
@@ -1198,6 +1198,120 @@ def test_autobot_cross_agent_handoff_eta_timeline_and_unify_action(
     # Confirm persisted in Project Bots registry with pinned memory
     st_m, mems = _http_json(live_server, "/api/bots/emberfall-vr/memories")
     assert st_m == 200 and any(m["source"] == "autobot-handoff" and m["pinned"] is True for m in mems["memories"])
+
+
+def test_fleet_hud_api_classification_scrubbing_and_ui_elements(live_server: str) -> None:
+    import fleet_hud
+
+    # 1. Secret scrubbing and runtime/status classification
+    scrubbed = fleet_hud._scrub("Authorization: Bearer supersecrettoken123 api_key=abc12345")
+    assert "supersecrettoken123" not in scrubbed
+    assert "abc12345" not in scrubbed
+
+    st_work, _, bg = fleet_hud._classify_agent_status("agy", "esc to cancel   auto · 2 task(s)", {"comm": "agy"})
+    assert st_work == "working" and bg == 2
+    st_attn, _, _ = fleet_hud._classify_agent_status("agy", "Do you trust the contents of this project?\n> Yes, I trust this folder", {"comm": "agy"})
+    assert st_attn == "attention"
+    st_muse, _, _ = fleet_hud._classify_agent_status("muse", "◇ Thinking (11s · esc to interrupt)", {"comm": "python"})
+    assert st_muse == "working"
+    st_herm, _, _ = fleet_hud._classify_agent_status("hermes", "── ⠇ Working… · 4s ──", {"comm": "hermes"})
+    assert st_herm == "working"
+
+    # 2. Live HTTP endpoints + strict target validation
+    st_ov, ov = _http_json(live_server, "/api/fleet/overview?refresh=1")
+    assert st_ov == 200 and ov["ok"] is True
+    assert isinstance(ov.get("agents"), list)
+    assert isinstance(ov.get("hardware", {}).get("serial_boards"), list)
+    assert isinstance(ov.get("live_surfaces"), list) and len(ov["live_surfaces"]) >= 5
+
+    st_bad, bad = _http_json(live_server, "/api/fleet/screen?service=bad.svc&session=1")
+    assert st_bad == 400 and bad["error"] == "invalid_target"
+
+    st_bad_send, bad_send = _http_json(
+        live_server,
+        "/api/fleet/send",
+        method="POST",
+        body={"service": "org.kde.konsole-999999", "session": "1", "text": ""},
+    )
+    assert st_bad_send == 400 and bad_send["error"] == "empty_prompt"
+
+    st_bad_act, bad_act = _http_json(
+        live_server,
+        "/api/fleet/action",
+        method="POST",
+        body={"service": "org.kde.konsole-999999", "session": "1", "action": "rm_rf"},
+    )
+    assert st_bad_act == 400 and bad_act["error"] == "unsupported_action"
+
+    st_bad_sp, bad_sp = _http_json(
+        live_server,
+        "/api/fleet/spawn",
+        method="POST",
+        body={"runtime": "unknown-runtime"},
+    )
+    assert st_bad_sp == 400 and bad_sp["error"] == "invalid_runtime"
+
+    # 3. Frontend HUD markup & JS hooks present
+    root = Path(__file__).resolve().parent.parent
+    index_html = (root / "public" / "index.html").read_text(encoding="utf-8")
+    app_js = (root / "public" / "app.js").read_text(encoding="utf-8")
+    assert 'id="view-hud"' in index_html
+    assert 'data-tab="hud"' in index_html
+    assert 'id="hud-agent-list"' in index_html
+    assert 'id="hud-terminal-pre"' in index_html
+    assert 'id="hud-hardware-list"' in index_html
+    assert 'id="hud-storage-grid"' in index_html
+    assert "loadFleetHud" in app_js
+
+    # 4. Storage endpoint returns mounted drives
+    st_st, stor = _http_json(live_server, "/api/fleet/storage")
+    assert st_st == 200 and stor["ok"] is True and isinstance(stor.get("storage"), list) and len(stor["storage"]) >= 1
+
+    # 5. Session ID sanitization prevents cross-engine conversation-not-found crashes
+    import agent_runner
+    assert agent_runner.sanitize_session_id_for_engine("agy", "local-8d3d37d80d33c55b275b11437357ef89") == ""
+    assert agent_runner.sanitize_session_id_for_engine("agy", "00000000-0000-0000-0000-000000000000") == ""
+    assert agent_runner.sanitize_session_id_for_engine("hermes", "88b2b52c-da38-43a1-addf-f07a6fb549c5") == ""
+    assert agent_runner.sanitize_session_id_for_engine("hermes", "local-abc123") == "local-abc123"
+    # Hermes resume omits -m/--provider overrides to avoid gateway policy errors
+    h_cmd, _ = agent_runner.RUNNER._build_command(
+        engine="hermes", model="gemini-4-neon", provider="google-ai-ultra",
+        effort="", mode="", sandbox=False, auto_approve=True,
+        add_dirs=[], session_id="local-abc123", image_path="", prompt="hi",
+    )
+    assert "--resume" in h_cmd and "-m" not in h_cmd and "--provider" not in h_cmd
+
+    # 6. Muse engine command builder, NDJSON parsing, Broadcast validation & Drive Browser guards
+    m_cmd, m_stdin = agent_runner.RUNNER._build_command(
+        engine="muse", model="muse-spark-1.3", provider="meta",
+        effort="high", mode="", sandbox=False, auto_approve=True,
+        add_dirs=[], session_id="", image_path="", prompt="hello",
+    )
+    assert "exec" in m_cmd and "--json" in m_cmd and "--yolo" in m_cmd and m_stdin is None
+    m_job = agent_runner.AgentJob(job_id="mtest", engine="muse", model="muse-spark-1.3")
+    agent_runner.RUNNER._handle_stream_line(
+        m_job,
+        '{"stream":{"kind":"session","id":"01a2-muse-test"},"payload_type":"run.output.delta","payload":{"text":"HELLO_MUSE"}}',
+    )
+    assert m_job.resolved_session_id == "01a2-muse-test"
+    assert m_job.to_snapshot()["text"] == "HELLO_MUSE"
+
+    st_hw_attn, _, _ = fleet_hud._classify_agent_status(
+        "agy", "Please hold BOOT, tap RESET, and release BOOT on the devboard", {"comm": "agy"}
+    )
+    assert st_hw_attn == "attention"
+
+    st_bc, bc = _http_json(live_server, "/api/fleet/broadcast", method="POST", body={"scope": "bad", "text": "hi"})
+    assert st_bc == 400 and bc["error"] == "invalid_scope"
+
+    st_ls_bad, ls_bad = _http_json(live_server, "/api/fleet/storage/ls?drive=passport&path=../../etc")
+    assert st_ls_bad == 400 and ls_bad["error"] == "invalid_path"
+
+    st_ls_dev, ls_dev = _http_json(live_server, "/api/fleet/storage/ls?drive=zoth-dev&path=")
+    assert st_ls_dev in {200, 503}
+
+
+
 
     # 5. UI surface hooks exist in 02 Project Bots tab
     index_html = (REPO_ROOT / "public/index.html").read_text(encoding="utf-8")

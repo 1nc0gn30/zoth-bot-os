@@ -360,14 +360,20 @@ def _discover_hermes_providers(gateway_ids: list[str]) -> tuple[dict[str, list[d
             raw_by_provider[default_provider].insert(0, default_model)
 
     provider_labels = {
-        "custom": "AGY Gateway (:18000)",
+        "google-ai-ultra": "Google AI Ultra (Default)",
+        "nous": "Nous Portal",
         "copilot": "GitHub Copilot",
         "ollama": "Local Ollama",
-        "nous": "Nous Portal",
+        "custom": "AGY Gateway (:18000)",
     }
 
     providers_structured: dict[str, list[dict[str, Any]]] = {}
-    for prov, ids in raw_by_provider.items():
+    # Order default_provider first so Hermes always picks its configured working provider
+    ordered_raw_keys = ([default_provider] if default_provider in raw_by_provider else []) + [
+        k for k in raw_by_provider if k != default_provider
+    ]
+    for prov in ordered_raw_keys:
+        ids = raw_by_provider[prov]
         deduped = _dedupe_preserve(ids)
         if not deduped:
             continue
@@ -376,7 +382,7 @@ def _discover_hermes_providers(gateway_ids: list[str]) -> tuple[dict[str, list[d
                 "id": mid,
                 "name": mid,
                 "provider": prov,
-                "provider_label": provider_labels.get(prov, prov.title()),
+                "provider_label": provider_labels.get(prov, prov.replace("-", " ").title()),
             }
             for mid in deduped
         ]
@@ -432,8 +438,15 @@ def get_models_payload(force_refresh: bool = False) -> dict[str, Any]:
     agy_models, agy_online, gateway_ids = _discover_agy_models(force_refresh=force_refresh)
     providers, hermes_meta = _discover_hermes_providers(gateway_ids)
 
-    priority = ["custom", "nous", "copilot", "ollama"]
-    ordered_keys = [k for k in priority if k in providers] + [k for k in providers if k not in priority]
+    default_hermes_prov = str(hermes_meta.get("default_provider") or "google-ai-ultra").strip()
+    priority = [default_hermes_prov, "google-ai-ultra", "nous", "copilot", "ollama", "custom"]
+    ordered_keys: list[str] = []
+    for k in priority:
+        if k in providers and k not in ordered_keys:
+            ordered_keys.append(k)
+    for k in providers:
+        if k not in ordered_keys:
+            ordered_keys.append(k)
     hermes_flat: list[dict[str, Any]] = []
     for prov in ordered_keys:
         hermes_flat.extend(providers[prov])
@@ -456,9 +469,14 @@ def get_models_payload(force_refresh: bool = False) -> dict[str, Any]:
     default_hermes = hermes_meta["default_model"] or "gemini-3.8-flash-high"
     cove_models = _build_cove_models("gemini-3.8-flash-high", default_hermes)
 
+    muse_models = [
+        {"id": "muse-spark-1.3", "name": "Muse Spark 1.3 (Default)", "provider": "meta", "family": "Meta Muse Code"},
+    ]
+
     return {
         "hermes": hermes_flat,
         "agy": agy_models,
+        "muse": muse_models,
         "agy_families": agy_by_family,
         "agy_count": len(agy_models),
         "agy_options": {
@@ -471,8 +489,15 @@ def get_models_payload(force_refresh: bool = False) -> dict[str, Any]:
         },
         "cove": cove_models,
         "providers": providers,
+        "defaults": {
+            "hermes": default_hermes,
+            "agy": default_agy,
+            "muse": "muse-spark-1.3",
+            "cove": cove_models[0]["id"] if cove_models else "cove:gemini-4-neon-high",
+        },
         "default_hermes": default_hermes,
         "default_hermes_provider": hermes_meta["default_provider"],
+        "default_muse": "muse-spark-1.3",
         "default_agy": default_agy,
         "default_cove": cove_models[0]["id"],
         "status": {

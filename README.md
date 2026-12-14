@@ -2,9 +2,9 @@
 
 # Zoth Bot OS
 
-Local command deck for Hermes, Antigravity, Chronicle Vault, Social playbooks, and Netlify Cove on port `8190`.
+Local command deck for Hermes, Antigravity, Meta Muse Code, Live Agent Fleet HUD, Chronicle Vault, Social playbooks, and Netlify Cove on port `8190`.
 
-[![version](https://img.shields.io/badge/version-2.2.0-blue?style=flat-square)](server.py)
+[![version](https://img.shields.io/badge/version-2.4.0-blue?style=flat-square)](server.py)
 [![license](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.10%2B-yellow?style=flat-square)](server.py)
 [![tests](https://img.shields.io/badge/tests-pytest-lightgrey?style=flat-square)](tests/test_bot_os.py)
@@ -13,7 +13,7 @@ Local command deck for Hermes, Antigravity, Chronicle Vault, Social playbooks, a
 
 | Version | Serve port | Daemon fleet | Test suite |
 | --- | --- | --- | --- |
-| `2.2.0` (`versionCode 14`) | `127.0.0.1:8190` + Tailscale HTTPS | 11 services probed via `/api/system/status` | `tests/test_bot_os.py` (pytest) |
+| `2.4.0` (`versionCode 16`) | `127.0.0.1:8190` + Tailscale HTTPS | 11 services + live Konsole Fleet HUD | `tests/test_bot_os.py` (36 pytest) |
 
 ## 30-Second Quickstart
 
@@ -31,15 +31,16 @@ systemctl --user restart zoth-bot-os.service
 /opt/zothos-ai-env/bin/pytest -v tests/test_bot_os.py
 ```
 
-## What It Does (v2.2.0)
+## What It Does (v2.4.0)
 
-1. **01 · Chat (`Hermes` / `AGY` / `Cove`)**: Unified multi-engine command deck with dynamic model discovery (`/api/models`), AGY reasoning effort controls, Multi-Engine Split Compare Mode (Hermes vs AGY side-by-side, adopt the kept reply into Chat), SSE streaming with background reconnect and job snapshot recovery (`/api/chat/jobs/<id>`), Live Active Host Runs bar, Hands-Free Voice Conversation Loop HUD, Sandboxed HTML/SVG Artifact Preview + Save File, In-Chat Search (`Ctrl+F`), GFM Markdown, image lightbox, Retry / Edit controls, Synced Thread Manager (search, pin, rename, fork), Saved Prompt Snippets, Slash Command Palette (`/` or `Ctrl+K`).
-2. **02 · Project Bots, Tagged Memories & AutoBot Governor (`bot_registry.py`, `/api/autobot/*`)**: Scores conversations for project-worthiness (workspace repos, domains, client/brand focus) to auto-spawn Project Bots, injects `bot:<slug>` pinned/matched memories plus Chronicle Vault continuity into prompts, and tags completed turns back to that bot. Live Zoth AutoBot Governor (`:8192`) card with AGY, Hermes & Meta Muse Code context windows, cross-agent handoffs, mode switching (`Observe` / `Copilot` / `Auto`), `Forge Bot` / `Dismiss` controls, `Scan ~/NullAITech`.
-3. **03 · Zoth Bolt (`bolt_bridge.py` -> `bolt.diy` `:5173`)**: Bridge to the `bolt.diy` workbench plus One-Shot Local Business Netlify Site Factory (name, tagline, colors, industry, NAP, services -> 9-file production site with Schema.org `@graph`, live `/bolt-preview/<slug>/`, 1-click Netlify deploy, auto-created Project Bot).
-4. **04 · Convos (Chronicle Vault `:8161`)**: Proxy to Chronicle Vault for searching Hermes + AGY transcripts, resolving open continuity items or sending them to Chat via `Ask Agent`, and resuming threads.
-5. **05 · Social (Teach-by-Recording Studio)**: Persistent Chrome profiles for Instagram, YouTube, and X; Direct X API dry-run/live publisher; step editor; scheduled post queue.
-6. **06 · Cove (Netlify Cove Agent)**: Netlify site inventory, local Cove Knowledge Base full-text search, live site ping, one-click `Ask Cove` context injection into Chat.
-7. **07 · System, Telemetry, Logs & Android App (`versionCode 14`)**: 11-service fleet probes (incl. `zoth-autobot` `:8192`), CPU/RAM/NVMe/GPU telemetry with SVG sparklines (`/api/system/telemetry/history`), allowlisted systemd log viewer (`/api/system/logs`, 1-tap `Diagnose in Chat`), 7 Quick Macros, `zoth-comfy` foundry, Signal notify, Tailscale QR, SHA-256 verified OTA self-updater, origin-scoped `ZothNative` guard, and Android APK (`dist/zoth-bot-os-v2.2.0.apk`): Offline Briefing Reader (`cacheOfflineSnapshot`), Volume-Up long-press voice hotkey, `ACTION_PROCESS_TEXT` "Ask Zoth Bot" selection menu, Voice Loop with AudioFocus ducking, keep-alive service with lock-screen actions (Copy Reply / Read Aloud / Stop Run), Media Share Sheet + camera snap, 4x1 widget + Quick Settings tile + bot shortcuts + Material You icon, Offline Draft Queue with WebView recovery, Settings & Diagnostics center (server profiles, `/health` RTT, TTS `0.6x–2.0x`, text scale `85%–130%`, haptics, PIN/biometric lock, Open Tailscale).
+1. **01 · Chat (`Hermes` / `AGY` / `Muse` / `Cove`)**: Unified 4-engine command deck with native Meta Muse Code (`muse exec --yolo --json`) streaming, per-engine isolated session IDs, Hermes `google-ai-ultra` default priority, automatic self-healing recovery from stale conversation/provider errors, dynamic model discovery (`/api/models`), Multi-Engine Split Compare Mode, SSE streaming + reconnect recovery, Voice Loop HUD, Sandboxed HTML/SVG Preview, and Synced Thread Manager.
+2. **02 · Fleet HUD Mission Control (`fleet_hud.py`, `/api/fleet/*`)**: Real-time KDE Konsole D-Bus mission control across all running AGY, Muse, and Hermes tabs — live terminal viewport inspection, direct prompt dispatch, multi-agent **Fleet Broadcast** (`/api/fleet/broadcast`), **Attention Queue Banner** (auto-flags trust prompts, billing hits, and hardware BOOT/RESET waits), 1-click spawn/resume, live USB serial hardware & ADB telemetry (LAFVIN ESP32-S3, NeoWardrive ESP32-S2, Quest 3S), 9 live companion app probes, and interactive **WD My Passport + Google Drive (`gdrive20tb:`) Browser & Backup Sync** (`/api/fleet/storage/*`).
+3. **03 · Project Bots, Tagged Memories & AutoBot Governor (`bot_registry.py`, `/api/autobot/*`)**: Scores conversations for project-worthiness (workspace repos, domains, client/brand focus) to auto-spawn Project Bots, injects `bot:<slug>` pinned/matched memories plus Chronicle Vault continuity into prompts, and tags completed turns back to that bot. Live Zoth AutoBot Governor (`:8192`) card with AGY, Hermes & Meta Muse Code context windows, cross-agent handoffs, mode switching (`Observe` / `Copilot` / `Auto`), `Forge Bot` / `Dismiss` controls, `Scan ~/NullAITech`.
+4. **04 · Zoth Bolt (`bolt_bridge.py` -> `bolt.diy` `:5173`)**: Bridge to the `bolt.diy` workbench plus One-Shot Local Business Netlify Site Factory (name, tagline, colors, industry, NAP, services -> 9-file production site with Schema.org `@graph`, live `/bolt-preview/<slug>/`, 1-click Netlify deploy, auto-created Project Bot).
+5. **05 · Convos (Chronicle Vault `:8161`)**: Proxy to Chronicle Vault for searching Hermes + AGY transcripts, resolving open continuity items or sending them to Chat via `Ask Agent`, and resuming threads.
+6. **06 · Social (Teach-by-Recording Studio)**: Persistent Chrome profiles for Instagram, YouTube, and X; Direct X API dry-run/live publisher; step editor; scheduled post queue.
+7. **07 · Cove (Netlify Cove Agent)**: Netlify site inventory, local Cove Knowledge Base full-text search, live site ping, one-click `Ask Cove` context injection into Chat.
+8. **08 · System, Telemetry, Logs & Android App (`versionCode 16`)**: 11-service fleet probes (incl. `zoth-autobot` `:8192`), CPU/RAM/NVMe/GPU telemetry with SVG sparklines (`/api/system/telemetry/history`), allowlisted systemd log viewer (`/api/system/logs`, 1-tap `Diagnose in Chat`), 7 Quick Macros, `zoth-comfy` foundry, Signal notify, Tailscale QR, SHA-256 verified OTA self-updater, origin-scoped `ZothNative` guard, and Android APK (`dist/zoth-bot-os-v2.4.0.apk` — Home Screen Widget `Fleet` button & `Ctrl+2` shortcut open Live Fleet HUD directly over Tailnet).
 
 ```mermaid
 flowchart LR

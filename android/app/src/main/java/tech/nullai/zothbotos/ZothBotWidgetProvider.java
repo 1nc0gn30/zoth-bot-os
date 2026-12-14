@@ -58,7 +58,7 @@ public class ZothBotWidgetProvider extends AppWidgetProvider {
                 buildLaunchPendingIntent(context, 105, "bolt", null, false));
         views.setOnClickPendingIntent(
                 R.id.widgetBtnSystem,
-                buildLaunchPendingIntent(context, 106, "system", null, false));
+                buildLaunchPendingIntent(context, 106, "hud", null, false));
 
         manager.updateAppWidget(widgetId, views);
     }

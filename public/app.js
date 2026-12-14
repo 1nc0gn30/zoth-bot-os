@@ -25,6 +25,7 @@
     agySandbox: false,
     agyAutoApprove: true,
     sessionId: null,
+    sessionIdsByEngine: { hermes: null, agy: null, muse: null, cove: null },
     threads: [],
     activeThreadId: localStorage.getItem(ACTIVE_THREAD_KEY) || '',
     attachments: [],
@@ -76,7 +77,16 @@
     findMatches: [],
     findIdx: -1,
     lastHostLogsText: '',
-    lastHostLogsUnit: 'zoth-bot-os'
+    lastHostLogsUnit: 'zoth-bot-os',
+    hudOverview: null,
+    hudFilter: 'all',
+    hudSearch: '',
+    hudSelectedUid: '',
+    hudAutoPoll: true,
+    hudPollTimer: null,
+    hudLoading: false,
+    hudBrowserDrive: '',
+    hudBrowserPath: ''
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -420,6 +430,12 @@
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
 
+    if (tabName === 'hud') {
+      loadFleetHud(false);
+      startHudAutoPoll();
+    } else {
+      stopHudAutoPoll();
+    }
     if (tabName === 'bots') {
       loadBots();
       loadAutoBotGovernor(false);
@@ -454,22 +470,38 @@
 
     const input = $('#chat-input');
     if (input) {
-      const names = { hermes: 'Hermes', agy: 'AGY', cove: 'Cove' };
+      const names = { hermes: 'Hermes', agy: 'AGY', muse: 'Muse', cove: 'Cove' };
       input.placeholder = `Message ${names[engine] || engine}…`;
     }
     const mobileChip = $('#mobile-status-text');
     if (mobileChip) mobileChip.textContent = engine.toUpperCase();
 
-    populateModelSelect();
-  }
-
-  function setSessionId(id) {
-    state.sessionId = id || null;
+    // Isolate session IDs per engine so switching Hermes <-> AGY <-> Cove never leaks invalid IDs
+    const engSid = state.sessionIdsByEngine?.[engine] || null;
+    state.sessionId = engSid;
     const badge = $('#session-badge');
     const text = $('#session-id-text');
     if (badge && text) {
-      badge.classList.toggle('is-hidden', !state.sessionId);
-      text.textContent = state.sessionId || '';
+      badge.classList.toggle('is-hidden', !engSid);
+      text.textContent = engSid || '';
+    }
+
+    populateModelSelect();
+  }
+
+  function setSessionId(id, engineOverride = null) {
+    const eng = engineOverride || state.engine || 'hermes';
+    const cleanId = id || null;
+    if (!state.sessionIdsByEngine) state.sessionIdsByEngine = { hermes: null, agy: null, cove: null };
+    state.sessionIdsByEngine[eng] = cleanId;
+    if (eng === state.engine) {
+      state.sessionId = cleanId;
+      const badge = $('#session-badge');
+      const text = $('#session-id-text');
+      if (badge && text) {
+        badge.classList.toggle('is-hidden', !state.sessionId);
+        text.textContent = state.sessionId || '';
+      }
     }
   }
 
@@ -479,6 +511,7 @@
       state.defaultModels = {
         hermes: data.default_hermes || '',
         agy: data.default_agy || '',
+        muse: data.default_muse || 'muse-spark-1.3',
         cove: data.default_cove || ''
       };
       state.modelProviderMap = {};
@@ -486,9 +519,13 @@
         Object.entries(data.providers).forEach(([prov, list]) => {
           (list || []).forEach((m) => {
             const id = typeof m === 'string' ? m : m.id;
-            if (id) state.modelProviderMap[id] = prov;
+            // First provider wins so default working provider (e.g. google-ai-ultra) is never overwritten by custom
+            if (id && !state.modelProviderMap[id]) state.modelProviderMap[id] = prov;
           });
         });
+      }
+      if (data.default_hermes && data.default_hermes_provider) {
+        state.modelProviderMap[data.default_hermes] = data.default_hermes_provider;
       }
       const groups = normalizeModelGroups(data);
       state.allModelGroups = groups;
@@ -523,6 +560,9 @@
         });
       } else if (Array.isArray(data.agy) && data.agy.length) {
         groups.push({ label: 'Antigravity (AGY)', engine: 'agy', models: data.agy });
+      }
+      if (Array.isArray(data.muse) && data.muse.length) {
+        groups.push({ label: 'Meta Muse Code', provider: 'meta', engine: 'muse', models: data.muse });
       }
       if (Array.isArray(data.cove) && data.cove.length) {
         groups.push({ label: 'Cove Netlify Guide', engine: 'cove', models: data.cove });
@@ -663,6 +703,7 @@
       localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify({
         engine: state.engine,
         sessionId: state.sessionId,
+        sessionIdsByEngine: state.sessionIdsByEngine,
         messages: persisted
       }));
       syncOfflineBriefingToNative();
@@ -682,11 +723,19 @@
           streaming: false
         }));
       }
-      if (parsed?.engine && ['hermes', 'agy', 'cove'].includes(parsed.engine)) {
+      if (parsed?.engine && ['hermes', 'agy', 'muse', 'cove'].includes(parsed.engine)) {
         state.engine = parsed.engine;
       }
+      if (parsed?.sessionIdsByEngine && typeof parsed.sessionIdsByEngine === 'object') {
+        state.sessionIdsByEngine = {
+          hermes: parsed.sessionIdsByEngine.hermes || null,
+          agy: parsed.sessionIdsByEngine.agy || null,
+          muse: parsed.sessionIdsByEngine.muse || null,
+          cove: parsed.sessionIdsByEngine.cove || null
+        };
+      }
       if (parsed?.sessionId) {
-        setSessionId(parsed.sessionId);
+        setSessionId(parsed.sessionId, state.engine);
       }
     } catch {
       // Ignore corrupt storage
@@ -4040,6 +4089,121 @@
     $('#system-refresh-btn')?.addEventListener('click', loadSystemStatus);
     $('#sync-vault-btn')?.addEventListener('click', syncChronicleVault);
 
+    // 02 · Live Agent Fleet HUD
+    $('#hud-refresh-btn')?.addEventListener('click', () => loadFleetHud(true));
+    $('#hud-autopoll-btn')?.addEventListener('click', toggleHudAutoPoll);
+    $('#hud-spawn-toggle-btn')?.addEventListener('click', () => {
+      $('#hud-spawn-card')?.classList.toggle('is-hidden');
+    });
+    $('#hud-spawn-close-btn')?.addEventListener('click', () => {
+      $('#hud-spawn-card')?.classList.add('is-hidden');
+    });
+    $('#hud-spawn-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      spawnHudAgent();
+    });
+    $('#hud-filter-pills')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-hud-filter]');
+      if (!btn) return;
+      state.hudFilter = btn.dataset.hudFilter || 'all';
+      $$('#hud-filter-pills [data-hud-filter]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      renderHudAgentList();
+    });
+    $('#hud-search-input')?.addEventListener('input', (e) => {
+      state.hudSearch = (e.target.value || '').trim().toLowerCase();
+      renderHudAgentList();
+    });
+    $('#hud-agent-list')?.addEventListener('click', (e) => {
+      const focusBtn = e.target.closest('[data-hud-quick-focus]');
+      if (focusBtn) {
+        e.stopPropagation();
+        runHudActionOn(focusBtn.dataset.service, focusBtn.dataset.session, 'focus');
+        return;
+      }
+      const card = e.target.closest('[data-hud-uid]');
+      if (card) selectHudAgent(card.dataset.hudUid);
+    });
+    $('#hud-resumable-list')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-hud-resume-id]');
+      if (!btn) return;
+      resumeHudSession(btn.dataset.hudResumeRuntime, btn.dataset.hudResumeId, btn.dataset.hudResumeTitle);
+    });
+    $('#hud-inspector-actions')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-hud-act]');
+      if (btn) runHudAction(btn.dataset.hudAct);
+    });
+    $('#hud-poll-screen-btn')?.addEventListener('click', () => pollSelectedHudScreen(true));
+    $('#hud-copy-conv-btn')?.addEventListener('click', () => {
+      const ag = getSelectedHudAgent();
+      if (!ag) return;
+      copyText(ag.conversation_id || `${ag.service}:${ag.session_path}`, 'Copied session identifier');
+    });
+    $('#hud-quick-chips')?.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-hud-preset]');
+      if (!chip) return;
+      const inp = $('#hud-send-input');
+      if (inp) {
+        inp.value = chip.dataset.hudPreset || '';
+        inp.focus();
+      }
+    });
+    $('#hud-send-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      sendHudPrompt();
+    });
+    $('#hud-send-input')?.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        sendHudPrompt();
+      }
+    });
+    $('#hud-backup-passport-btn')?.addEventListener('click', () => runHudStorageBackup('passport'));
+    $('#hud-backup-both-btn')?.addEventListener('click', () => runHudStorageBackup('both'));
+    $('#hud-broadcast-toggle-btn')?.addEventListener('click', () => {
+      $('#hud-broadcast-card')?.classList.toggle('is-hidden');
+    });
+    $('#hud-broadcast-close-btn')?.addEventListener('click', () => {
+      $('#hud-broadcast-card')?.classList.add('is-hidden');
+    });
+    $('#hud-broadcast-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      sendHudBroadcast();
+    });
+    $('#hud-attention-bar')?.addEventListener('click', (e) => {
+      const insp = e.target.closest('[data-hud-attn-select]');
+      if (insp) {
+        selectHudAgent(insp.dataset.hudAttnSelect);
+        return;
+      }
+      const actBtn = e.target.closest('[data-hud-attn-act]');
+      if (actBtn) {
+        runHudActionOn(actBtn.dataset.service, actBtn.dataset.session, actBtn.dataset.hudAttnAct);
+      }
+    });
+    $('#hud-storage-grid')?.addEventListener('click', (e) => {
+      const mntBtn = e.target.closest('[data-hud-mount-passport]');
+      if (mntBtn) return mountPassportDrive();
+      const browseBtn = e.target.closest('[data-hud-browse-drive]');
+      if (browseBtn) return openHudDriveBrowser(browseBtn.dataset.hudBrowseDrive, '');
+      const copyBtn = e.target.closest('[data-hud-copy-mount]');
+      if (copyBtn) copyText(copyBtn.dataset.hudCopyMount, 'Copied drive path');
+    });
+    $('#hud-browser-close-btn')?.addEventListener('click', () => {
+      $('#hud-drive-browser')?.classList.add('is-hidden');
+    });
+    $('#hud-browser-up-btn')?.addEventListener('click', () => {
+      if (!state.hudBrowserDrive) return;
+      const parts = (state.hudBrowserPath || '').split('/').filter(Boolean);
+      parts.pop();
+      openHudDriveBrowser(state.hudBrowserDrive, parts.join('/'));
+    });
+    $('#hud-browser-list')?.addEventListener('click', (e) => {
+      const dirEl = e.target.closest('[data-hud-dir-rel]');
+      if (dirEl) return openHudDriveBrowser(state.hudBrowserDrive, dirEl.dataset.hudDirRel);
+      const cpEl = e.target.closest('[data-hud-copy-entry]');
+      if (cpEl) copyText(cpEl.dataset.hudCopyEntry, 'Copied path');
+    });
+
     // Project Bots & Auto-Bot controls
     $('#chat-bot-select')?.addEventListener('change', (e) => {
       setActiveBotId(e.target.value || '', false);
@@ -6715,6 +6879,613 @@
     toast(`Adopted ${eng.toUpperCase()} reply into Chat`);
   }
 
+  // --------------------------------------------------------------------------
+  // 02 · LIVE AGENT FLEET & HARDWARE HUD
+  // --------------------------------------------------------------------------
+
+  function getSelectedHudAgent() {
+    const agents = state.hudOverview?.agents || [];
+    return agents.find((a) => a.uid === state.hudSelectedUid) || null;
+  }
+
+  function startHudAutoPoll() {
+    stopHudAutoPoll();
+    if (!state.hudAutoPoll) return;
+    state.hudPollTimer = setInterval(() => {
+      if (state.tab === 'hud' && !document.hidden) {
+        loadFleetHud(false);
+      }
+    }, 4000);
+  }
+
+  function stopHudAutoPoll() {
+    if (state.hudPollTimer) {
+      clearInterval(state.hudPollTimer);
+      state.hudPollTimer = null;
+    }
+  }
+
+  function toggleHudAutoPoll() {
+    state.hudAutoPoll = !state.hudAutoPoll;
+    const btn = $('#hud-autopoll-btn');
+    if (btn) {
+      btn.classList.toggle('is-active', state.hudAutoPoll);
+      btn.setAttribute('aria-pressed', state.hudAutoPoll ? 'true' : 'false');
+      btn.textContent = state.hudAutoPoll ? 'Live 4s' : 'Paused';
+    }
+    if (state.hudAutoPoll && state.tab === 'hud') {
+      startHudAutoPoll();
+      loadFleetHud(true);
+    } else {
+      stopHudAutoPoll();
+    }
+  }
+
+  function updateHudNavBadge(summary) {
+    const badge = $('#rail-hud-badge');
+    if (!badge || !summary) return;
+    const working = Number(summary.working || 0);
+    const attention = Number(summary.attention || 0) + Number(summary.error || 0);
+    const total = Number(summary.total_tabs || 0);
+    badge.classList.remove('is-hidden', 'has-working', 'has-attention');
+    if (attention > 0) {
+      badge.classList.add('has-attention');
+      badge.textContent = `${attention}!`;
+    } else if (working > 0) {
+      badge.classList.add('has-working');
+      badge.textContent = `${working}⚡`;
+    } else {
+      badge.textContent = `${total}`;
+    }
+  }
+
+  async function loadFleetHud(force = false) {
+    if (state.hudLoading) return;
+    state.hudLoading = true;
+    try {
+      const data = await apiJson(`/api/fleet/overview${force ? '?refresh=1' : ''}`);
+      state.hudOverview = data;
+      renderHudSummary();
+      renderHudAttentionBar();
+      renderHudAgentList();
+      renderHudHardware();
+      renderHudSurfaces();
+      renderHudStorage();
+      renderHudResumable();
+      updateHudNavBadge(data.summary);
+
+      const agents = data.agents || [];
+      if (!state.hudSelectedUid || !agents.some((a) => a.uid === state.hudSelectedUid)) {
+        const preferred =
+          agents.find((a) => a.status === 'working' && a.session_id !== 1) ||
+          agents.find((a) => a.runtime === 'agy' && a.session_id !== 1) ||
+          agents[0];
+        if (preferred) {
+          state.hudSelectedUid = preferred.uid;
+          renderHudAgentList();
+          renderHudInspectorFromAgent(preferred);
+        }
+      } else {
+        const cur = getSelectedHudAgent();
+        if (cur) renderHudInspectorFromAgent(cur, false);
+        if (state.tab === 'hud') pollSelectedHudScreen(false);
+      }
+    } catch (err) {
+      if (state.tab === 'hud') {
+        const list = $('#hud-agent-list');
+        if (list) list.innerHTML = `<div class="empty-inline">Fleet HUD probe failed: ${escapeHtml(err.message)}</div>`;
+      }
+    } finally {
+      state.hudLoading = false;
+    }
+  }
+
+  function renderHudSummary() {
+    const s = state.hudOverview?.summary;
+    if (!s) return;
+    const rt = s.by_runtime || {};
+    const set = (sel, txt) => {
+      const el = $(sel);
+      if (el) el.textContent = txt;
+    };
+    set('#hud-kpi-total', `${s.total_tabs || 0}`);
+    set('#hud-kpi-runtimes', `AGY ${rt.agy || 0} · Muse ${rt.muse || 0} · Hermes ${rt.hermes || 0}`);
+    set('#hud-kpi-working', `${s.working || 0}`);
+    set('#hud-kpi-idle', `Idle ${s.idle || 0} · Attn ${(s.attention || 0) + (s.error || 0)}`);
+    set('#hud-kpi-hw', `${s.serial_boards || 0} USB · ${s.adb_devices || 0} ADB`);
+    const boards = state.hudOverview?.hardware?.serial_boards || [];
+    set(
+      '#hud-kpi-hw-sub',
+      boards.length ? boards.map((b) => b.device.replace('/dev/', '')).join(' · ') : 'No USB boards attached'
+    );
+    set('#hud-kpi-surfaces', `${s.surfaces_online || 0}/${s.surfaces_total || 0}`);
+    const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    set('#hud-kpi-updated', `Polled ${ts}`);
+  }
+
+  function renderHudAgentList() {
+    const list = $('#hud-agent-list');
+    if (!list) return;
+    const all = state.hudOverview?.agents || [];
+    const filt = state.hudFilter;
+    const q = state.hudSearch;
+
+    const filtered = all.filter((a) => {
+      if (filt === 'working' && a.status !== 'working') return false;
+      if (filt === 'idle' && a.status !== 'idle') return false;
+      if (filt === 'attention' && !['attention', 'error'].includes(a.status)) return false;
+      if (['agy', 'muse', 'hermes'].includes(filt) && a.runtime !== filt) return false;
+      if (q) {
+        const hay = `${a.title} ${a.runtime} ${a.cwd} ${a.preview} ${a.conversation_id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const countEl = $('#hud-roster-count');
+    if (countEl) countEl.textContent = `${filtered.length} / ${all.length}`;
+
+    if (!filtered.length) {
+      list.innerHTML = '<div class="empty-inline">No Konsole sessions match this filter.</div>';
+      return;
+    }
+
+    list.innerHTML = filtered
+      .map((a) => {
+        const selected = a.uid === state.hudSelectedUid ? ' is-selected' : '';
+        const rtCls = a.runtime === 'muse' ? ' hud-rt-pill--muse' : a.runtime === 'hermes' ? ' hud-rt-pill--hermes' : '';
+        const dot = a.status === 'working' ? '<span class="hud-pulse-dot" aria-hidden="true"></span>' : '';
+        const rss = a.rss_mb ? `${Math.round(a.rss_mb)} MB` : '';
+        const bgTag = a.background_tasks > 0 ? ` · ${a.background_tasks} bg` : '';
+        const shortCwd = (a.cwd || '').replace('/home/zoth', '~');
+        return `
+          <div class="hud-agent-card${selected}" role="button" tabindex="0" data-hud-uid="${escapeHtml(a.uid)}" data-status="${escapeHtml(a.status)}">
+            <div class="hud-agent-top">
+              <div class="hud-agent-title-row">
+                <span class="hud-tab-num">#${a.session_id}</span>
+                <span class="hud-agent-name">${escapeHtml(a.title)}</span>
+              </div>
+              <span class="hud-rt-pill${rtCls}">${escapeHtml(a.runtime)}</span>
+              <span class="hud-st-pill hud-st-pill--${escapeHtml(a.status)}">${dot}${escapeHtml(a.status)}</span>
+            </div>
+            <div class="hud-agent-preview">${escapeHtml(a.preview)}</div>
+            <div class="hud-agent-foot">
+              <span>${escapeHtml(shortCwd || a.process_name || '—')}${escapeHtml(bgTag)}${rss ? ` · ${rss}` : ''}</span>
+              <button class="ghost-btn ghost-btn--sm" type="button" data-hud-quick-focus="1" data-service="${escapeHtml(a.service)}" data-session="${a.session_id}">Focus</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  function renderHudInspectorFromAgent(ag, updateScreen = true) {
+    if (!ag) return;
+    const badges = $('#hud-inspector-badges');
+    if (badges) {
+      const rtCls = ag.runtime === 'muse' ? ' hud-rt-pill--muse' : ag.runtime === 'hermes' ? ' hud-rt-pill--hermes' : '';
+      const dot = ag.status === 'working' ? '<span class="hud-pulse-dot" aria-hidden="true"></span>' : '';
+      badges.innerHTML = `
+        <span class="hud-rt-pill${rtCls}">${escapeHtml(ag.runtime)}</span>
+        <span class="hud-st-pill hud-st-pill--${escapeHtml(ag.status)}">${dot}${escapeHtml(ag.status)}</span>
+        <span class="meta-label">TAB #${ag.session_id} · PID ${ag.pid || '—'}</span>`;
+    }
+    const titleEl = $('#hud-inspector-title');
+    if (titleEl) titleEl.textContent = ag.title || `Tab #${ag.session_id}`;
+    const metaEl = $('#hud-inspector-meta');
+    if (metaEl) {
+      const cid = ag.conversation_id ? ` · ID ${ag.conversation_id.slice(0, 14)}…` : '';
+      metaEl.textContent = `${ag.status_detail || ag.status} · ${(ag.cwd || '~').replace('/home/zoth', '~')}${cid}`;
+    }
+    if (updateScreen) {
+      const pre = $('#hud-terminal-pre');
+      if (pre && ag.screen_tail) {
+        pre.textContent = ag.screen_tail;
+        if ($('#hud-autoscroll-check')?.checked) pre.scrollTop = pre.scrollHeight;
+      }
+    }
+  }
+
+  function selectHudAgent(uid) {
+    state.hudSelectedUid = uid;
+    renderHudAgentList();
+    const ag = getSelectedHudAgent();
+    if (ag) {
+      renderHudInspectorFromAgent(ag, true);
+      pollSelectedHudScreen(false);
+    }
+  }
+
+  async function pollSelectedHudScreen(showToast = false) {
+    const ag = getSelectedHudAgent();
+    if (!ag) return;
+    try {
+      const qs = new URLSearchParams({
+        service: ag.service,
+        session: String(ag.session_id),
+        lines: '140'
+      });
+      const data = await apiJson(`/api/fleet/screen?${qs.toString()}`);
+      const pre = $('#hud-terminal-pre');
+      if (pre) {
+        const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60;
+        pre.textContent = data.text || '(empty terminal)';
+        if ($('#hud-autoscroll-check')?.checked || nearBottom) {
+          pre.scrollTop = pre.scrollHeight;
+        }
+      }
+      const lineEl = $('#hud-terminal-lines');
+      if (lineEl) lineEl.textContent = `LIVE TERMINAL · ${data.total_lines || 0} LINES · ${data.status_detail || data.status}`;
+      if (showToast) toast('Terminal output refreshed');
+    } catch (err) {
+      if (showToast) toast(`Screen poll failed: ${err.message}`);
+    }
+  }
+
+  async function sendHudPrompt() {
+    const ag = getSelectedHudAgent();
+    if (!ag) {
+      toast('Select an agent tab first');
+      return;
+    }
+    const inp = $('#hud-send-input');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    const btn = $('#hud-send-btn');
+    if (btn) btn.disabled = true;
+    try {
+      await apiJson('/api/fleet/send', {
+        method: 'POST',
+        body: {
+          service: ag.service,
+          session: String(ag.session_id),
+          runtime: ag.runtime,
+          text,
+          submit: true
+        }
+      });
+      if (inp) inp.value = '';
+      haptic('confirm');
+      toast(`Sent instruction to ${ag.title}`);
+      setTimeout(() => {
+        pollSelectedHudScreen(false);
+        loadFleetHud(true);
+      }, 1100);
+    } catch (err) {
+      toast(`Send failed: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function runHudAction(action) {
+    const ag = getSelectedHudAgent();
+    if (!ag) {
+      toast('Select an agent tab first');
+      return;
+    }
+    await runHudActionOn(ag.service, String(ag.session_id), action);
+  }
+
+  async function runHudActionOn(service, session, action) {
+    try {
+      await apiJson('/api/fleet/action', {
+        method: 'POST',
+        body: { service, session: String(session), action }
+      });
+      haptic('tick');
+      const labels = {
+        focus: 'Focused Konsole tab',
+        enter: 'Sent Enter',
+        escape: 'Sent Escape',
+        ctrl_c: 'Sent Ctrl+C'
+      };
+      toast(labels[action] || `Action ${action} sent`);
+      setTimeout(() => {
+        pollSelectedHudScreen(false);
+        loadFleetHud(true);
+      }, 800);
+    } catch (err) {
+      toast(`Action failed: ${err.message}`);
+    }
+  }
+
+  async function spawnHudAgent() {
+    const runtime = $('#hud-spawn-runtime')?.value || 'agy';
+    const title = ($('#hud-spawn-title')?.value || '').trim();
+    const cwd = ($('#hud-spawn-cwd')?.value || '/home/zoth').trim();
+    const resume_id = ($('#hud-spawn-resume')?.value || '').trim();
+    const prompt = ($('#hud-spawn-prompt')?.value || '').trim();
+    const focus = Boolean($('#hud-spawn-focus')?.checked);
+    const btn = $('#hud-spawn-submit-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiJson('/api/fleet/spawn', {
+        method: 'POST',
+        body: { runtime, title, cwd, resume_id, prompt, focus }
+      });
+      haptic('confirm');
+      toast(`Launched ${res.title} in Tab #${res.session_id}`);
+      if ($('#hud-spawn-prompt')) $('#hud-spawn-prompt').value = '';
+      if ($('#hud-spawn-resume')) $('#hud-spawn-resume').value = '';
+      $('#hud-spawn-card')?.classList.add('is-hidden');
+      state.hudSelectedUid = `${res.service}:/Sessions/${res.session_id}`;
+      setTimeout(() => loadFleetHud(true), 1200);
+    } catch (err) {
+      toast(`Spawn failed: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function resumeHudSession(runtime, id, title) {
+    try {
+      const cleanTitle = `${(runtime || 'agy').toUpperCase()} · ${(title || id).slice(0, 22)}`;
+      const res = await apiJson('/api/fleet/spawn', {
+        method: 'POST',
+        body: {
+          runtime: runtime || 'agy',
+          title: cleanTitle,
+          cwd: '/home/zoth',
+          resume_id: id,
+          prompt: '',
+          focus: false
+        }
+      });
+      haptic('confirm');
+      toast(`Resumed ${cleanTitle} in Tab #${res.session_id}`);
+      state.hudSelectedUid = `${res.service}:/Sessions/${res.session_id}`;
+      setTimeout(() => loadFleetHud(true), 1400);
+    } catch (err) {
+      toast(`Resume failed: ${err.message}`);
+    }
+  }
+
+  function renderHudHardware() {
+    const el = $('#hud-hardware-list');
+    const pill = $('#hud-hw-pill');
+    if (!el) return;
+    const hw = state.hudOverview?.hardware || { serial_boards: [], adb_devices: [] };
+    const boards = hw.serial_boards || [];
+    const adbs = hw.adb_devices || [];
+    if (pill) pill.textContent = `${boards.length + adbs.length}`;
+
+    if (!boards.length && !adbs.length) {
+      el.innerHTML = '<div class="empty-inline">No USB serial boards or ADB headsets detected.</div>';
+      return;
+    }
+
+    const rows = [];
+    for (const b of boards) {
+      const holderTxt = b.holders?.length
+        ? `Held by ${b.holders.map((h) => `${h.comm}(${h.pid})`).join(', ')}`
+        : b.in_use
+          ? 'Active / Flashing'
+          : 'Ready (idle port)';
+      const verTag = b.live_meta?.deck_version ? ` · v${b.live_meta.deck_version}` : '';
+      const openBtn = b.app_url
+        ? `<a class="ghost-btn ghost-btn--sm" href="${escapeHtml(b.app_url)}" target="_blank" rel="noopener noreferrer">Open App ↗</a>`
+        : '';
+      rows.push(`
+        <div class="hud-hw-row">
+          <div class="hud-hw-main">
+            <div class="hud-hw-name">${escapeHtml(b.name)}${escapeHtml(verTag)}</div>
+            <div class="hud-hw-sub">${escapeHtml(b.device)} · ${escapeHtml(b.project || 'serial')} · ${escapeHtml(holderTxt)}</div>
+          </div>
+          <span class="hud-st-pill ${b.in_use ? 'hud-st-pill--working' : 'hud-st-pill--idle'}">${b.in_use ? 'active' : 'ready'}</span>
+          ${openBtn}
+        </div>`);
+    }
+    for (const d of adbs) {
+      rows.push(`
+        <div class="hud-hw-row">
+          <div class="hud-hw-main">
+            <div class="hud-hw-name">ADB · ${escapeHtml(d.model)}</div>
+            <div class="hud-hw-sub">${escapeHtml(d.serial)} · ${escapeHtml(d.detail || d.state)}</div>
+          </div>
+          <span class="hud-st-pill ${d.state === 'device' ? 'hud-st-pill--working' : 'hud-st-pill--attention'}">${escapeHtml(d.state)}</span>
+        </div>`);
+    }
+    el.innerHTML = rows.join('');
+  }
+
+  function renderHudSurfaces() {
+    const el = $('#hud-surfaces-grid');
+    const pill = $('#hud-surfaces-pill');
+    if (!el) return;
+    const surfs = state.hudOverview?.live_surfaces || [];
+    const up = surfs.filter((s) => s.online).length;
+    if (pill) pill.textContent = `${up}/${surfs.length}`;
+    if (!surfs.length) {
+      el.innerHTML = '<div class="empty-inline">No companion apps configured.</div>';
+      return;
+    }
+    el.innerHTML = surfs
+      .map((s) => {
+        const lat = s.latency_ms != null ? `${s.latency_ms} ms` : s.external ? 'tailscale' : 'offline';
+        const portTxt = s.port ? `:${s.port}` : 'remote';
+        return `
+          <a class="hud-surface-card" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">
+            <div class="hud-surface-top">
+              <span class="hud-surface-name">${escapeHtml(s.name)}</span>
+              <span class="hud-surface-dot${s.online ? ' is-up' : ''}" title="${s.online ? 'Online' : 'Offline'}"></span>
+            </div>
+            <div class="hud-surface-meta">${escapeHtml(portTxt)} · ${escapeHtml(lat)}</div>
+          </a>`;
+      })
+      .join('');
+  }
+
+  function renderHudAttentionBar() {
+    const bar = $('#hud-attention-bar');
+    if (!bar) return;
+    const alerts = (state.hudOverview?.agents || []).filter((a) => ['attention', 'error'].includes(a.status));
+    bar.classList.toggle('is-hidden', alerts.length === 0);
+    if (!alerts.length) {
+      bar.innerHTML = '';
+      return;
+    }
+    bar.innerHTML = alerts
+      .map((a) => `
+        <div class="hud-attention-item">
+          <div class="hud-attention-copy">
+            <strong>#${a.session_id} ${escapeHtml(a.title)}</strong> — ${escapeHtml(a.status_detail || a.status)}
+          </div>
+          <div class="hud-header-actions">
+            <button class="ghost-btn ghost-btn--sm" type="button" data-hud-attn-select="${escapeHtml(a.uid)}">Inspect</button>
+            <button class="ghost-btn ghost-btn--sm" type="button" data-hud-attn-act="enter" data-service="${escapeHtml(a.service)}" data-session="${a.session_id}">Enter</button>
+            <button class="ghost-btn ghost-btn--sm" type="button" data-hud-attn-act="focus" data-service="${escapeHtml(a.service)}" data-session="${a.session_id}">Focus</button>
+          </div>
+        </div>`)
+      .join('');
+  }
+
+  async function sendHudBroadcast() {
+    const scope = $('#hud-broadcast-scope')?.value || 'idle';
+    const inp = $('#hud-broadcast-input');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    const btn = $('#hud-broadcast-send-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiJson('/api/fleet/broadcast', {
+        method: 'POST',
+        body: { scope, text, exclude_tab1: true }
+      });
+      if (inp) inp.value = '';
+      haptic('confirm');
+      toast(`Broadcast sent to ${res.sent_count}/${res.total_matched} agents (${scope})`);
+      $('#hud-broadcast-card')?.classList.add('is-hidden');
+      setTimeout(() => loadFleetHud(true), 1200);
+    } catch (err) {
+      toast(`Broadcast failed: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function renderHudStorage() {
+    const el = $('#hud-storage-grid');
+    if (!el) return;
+    const drives = state.hudOverview?.storage || [];
+    if (!drives.length) {
+      el.innerHTML = '<div class="empty-inline">No storage volumes reported.</div>';
+      return;
+    }
+    el.innerHTML = drives
+      .map((d) => {
+        const pct = Math.min(100, Math.max(0, Number(d.used_pct || 0)));
+        const badgeCls = d.mounted ? 'hud-st-pill--working' : 'hud-st-pill--attention';
+        const badgeTxt = d.mounted ? `${d.free_human} free` : 'unmounted';
+        const browseKey = d.id === 'my-passport' ? 'passport' : d.id === 'gdrive20tb' ? 'gdrive' : d.id === 'zoth-dev' ? 'zoth-dev' : '';
+        const browseBtn = d.mounted && browseKey
+          ? `<button class="ghost-btn ghost-btn--sm" type="button" data-hud-browse-drive="${browseKey}">Browse</button>`
+          : '';
+        const actionBtn = !d.mounted && d.can_mount
+          ? '<button class="ghost-btn ghost-btn--sm" type="button" data-hud-mount-passport="1">Mount</button>'
+          : d.mount
+            ? `<button class="ghost-btn ghost-btn--sm" type="button" data-hud-copy-mount="${escapeHtml(d.mount)}">Copy path</button>`
+            : '';
+        return `
+          <div class="hud-drive-tile">
+            <div class="hud-drive-head">
+              <span class="hud-drive-name">${escapeHtml(d.name)}</span>
+              <span class="hud-st-pill ${badgeCls}">${escapeHtml(badgeTxt)}</span>
+            </div>
+            <div class="hud-drive-bar"><span class="hud-drive-fill" style="width:${pct}%"></span></div>
+            <div class="hud-drive-meta">${escapeHtml(d.used_human || '—')} / ${escapeHtml(d.total_human || '—')} (${pct}%) · ${escapeHtml(d.mount || d.device || '')}</div>
+            <div class="hud-drive-actions">${browseBtn}${actionBtn}</div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  async function openHudDriveBrowser(drive, relPath = '') {
+    const panel = $('#hud-drive-browser');
+    const list = $('#hud-browser-list');
+    const crumb = $('#hud-browser-crumb');
+    if (!panel || !list) return;
+    panel.classList.remove('is-hidden');
+    state.hudBrowserDrive = drive;
+    state.hudBrowserPath = relPath;
+    if (crumb) crumb.textContent = `${drive.toUpperCase()} · /${relPath || ''}`;
+    list.innerHTML = '<div class="empty-inline">Listing directory…</div>';
+    try {
+      const qs = new URLSearchParams({ drive, path: relPath });
+      const data = await apiJson(`/api/fleet/storage/ls?${qs.toString()}`);
+      const entries = data.entries || [];
+      if (!entries.length) {
+        list.innerHTML = '<div class="empty-inline">Empty folder.</div>';
+        return;
+      }
+      list.innerHTML = entries
+        .map((e) => {
+          const nameEl = e.is_dir
+            ? `<span class="hud-browser-name is-dir" data-hud-dir-rel="${escapeHtml(e.rel_path)}">▸ ${escapeHtml(e.name)}/</span>`
+            : `<span class="hud-browser-name">${escapeHtml(e.name)}</span>`;
+          return `
+            <div class="hud-browser-row">
+              ${nameEl}
+              <span class="hud-browser-meta">${escapeHtml(e.size_human)} · ${escapeHtml(e.mtime || '')}</span>
+              <button class="ghost-btn ghost-btn--sm" type="button" data-hud-copy-entry="${escapeHtml(e.full_path)}">Copy</button>
+            </div>`;
+        })
+        .join('');
+    } catch (err) {
+      list.innerHTML = `<div class="empty-inline">Browse failed: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function mountPassportDrive() {
+    try {
+      const res = await apiJson('/api/fleet/storage/mount', { method: 'POST', body: {} });
+      toast(res.mount ? `Mounted My Passport at ${res.mount}` : 'My Passport mounted');
+      loadFleetHud(true);
+    } catch (err) {
+      toast(`Mount failed: ${err.message}`);
+    }
+  }
+
+  async function runHudStorageBackup(target) {
+    toast(`Backing up Zoth Bot OS to ${target === 'both' ? 'My Passport + Google Drive' : 'My Passport'}…`);
+    try {
+      const res = await apiJson('/api/fleet/storage/backup', { method: 'POST', body: { target } });
+      const parts = [];
+      if (res.targets?.passport?.ok) parts.push(`Passport (${res.targets.passport.files.length} files)`);
+      if (res.targets?.gdrive?.ok) parts.push(`Google Drive (${res.targets.gdrive.files.length} files)`);
+      haptic('confirm');
+      toast(parts.length ? `Backed up: ${parts.join(' + ')}` : 'Backup completed with warnings');
+    } catch (err) {
+      toast(`Backup failed: ${err.message}`);
+    }
+  }
+
+  function renderHudResumable() {
+    const el = $('#hud-resumable-list');
+    const count = $('#hud-resumable-count');
+    if (!el) return;
+    const items = state.hudOverview?.resumable_sessions || [];
+    if (count) count.textContent = `${items.length}`;
+    if (!items.length) {
+      el.innerHTML = '<div class="empty-inline">No recent sessions found.</div>';
+      return;
+    }
+    el.innerHTML = items
+      .map((s) => {
+        const act = s.is_open
+          ? '<span class="hud-st-pill hud-st-pill--working">Open</span>'
+          : `<button class="ghost-btn ghost-btn--sm" type="button" data-hud-resume-id="${escapeHtml(s.id)}" data-hud-resume-runtime="${escapeHtml(s.runtime)}" data-hud-resume-title="${escapeHtml(s.title)}">Resume</button>`;
+        return `
+          <div class="hud-resumable-row">
+            <div class="hud-resumable-info">
+              <div class="hud-resumable-title">${escapeHtml(s.title)}</div>
+              <div class="hud-resumable-meta">${escapeHtml(s.runtime.toUpperCase())} · ${escapeHtml(s.updated_at || '')} · ${escapeHtml(s.id.slice(0, 12))}</div>
+            </div>
+            ${act}
+          </div>`;
+      })
+      .join('');
+  }
+
   function init() {
     if (navigator.userAgent.includes('ZothBotOS-Android') || Boolean(window.ZothNative)) {
       document.body.classList.add('is-android-shell');
@@ -6732,10 +7503,15 @@
     loadBots(false);
     loadThreads(true);
     loadSystemStatus();
+    loadFleetHud(false);
     checkAppUpdate(false);
     recoverOrPollActiveJobs(true);
     initMobileGestures();
     registerServiceWorker();
+    const urlTab = new URLSearchParams(window.location.search).get('tab') || (window.location.hash || '').replace(/^#/, '');
+    if (['chat', 'hud', 'bots', 'bolt', 'convos', 'social', 'cove', 'system'].includes(urlTab)) {
+      switchTab(urlTab);
+    }
   }
 
   if (document.readyState === 'loading') {

@@ -42,8 +42,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-VERSION = "2.2.0"
-APK_VERSION_CODE = 14
+VERSION = "2.4.0"
+APK_VERSION_CODE = 16
 
 # Ensure local directory is on sys.path for sibling imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -447,11 +447,10 @@ def _build_app_version_info() -> dict[str, Any]:
         "git_commit": git_commit,
         "git_subject": git_subject,
         "changelog": [
-            "Multi-Engine Split Compare Mode (race Hermes vs AGY side-by-side live in parallel & adopt the winning reply into Chat)",
-            "Live Host Telemetry Sparklines (/api/system/telemetry/history ring buffer + pure inline SVG CPU/RAM/GPU charts)",
-            "Android Native Offline Briefing Reader (last synced thread & host status readable + 1-tap copy inside offline overlay)",
-            "Hardware Volume-Up Long-Press Quick Voice Trigger (opt-in native hands-free voice launch from anywhere in the deck)",
-            "Hands-Free Voice Loop HUD, Ask Zoth Bot PROCESS_TEXT, AudioFocus ducking, Sandboxed HTML/SVG Preview, Live Daemon Logs & Material You Icon",
+            "4-Engine Self-Healing Chat (Hermes, AGY, Meta Muse Code & Cove): native Muse streaming, per-engine session isolation, Hermes google-ai-ultra default priority, and automatic recovery from stale session/provider errors",
+            "02 Fleet HUD Mission Control: live Konsole agent roster, real-time terminal viewport, Attention Queue Banner, multi-agent Fleet Broadcast, and 1-click Konsole spawn/resume",
+            "Hardware & Cloud Storage Browser: live USB serial boards (LAFVIN v3.2, NeoWardrive), ADB/XR detection, WD My Passport (1 TB) & Google Drive (gdrive20tb:) interactive browser and backup sync",
+            "Android Native v2.4.0: Home Screen Widget Fleet button & Ctrl+2 shortcut jump straight into Live Fleet HUD over Tailnet",
         ],
         "timestamp": time.time(),
     }
@@ -2598,6 +2597,11 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             self._send_json(payload, code)
             return
 
+        # Live Agent Fleet, Konsole Control & Hardware Telemetry HUD
+        if path == "/api/fleet" or path.startswith("/api/fleet/"):
+            self._delegate_module("fleet_hud", "GET", parsed)
+            return
+
         # Project Bots & Zoth Bolt (bolt.diy) bridges
         if path == "/api/bots" or path.startswith("/api/bots/"):
             self._delegate_module("bot_registry", "GET", parsed)
@@ -3026,6 +3030,11 @@ class ZothBotHandler(BaseHTTPRequestHandler):
             sub = path.replace("/api/autobot/", "/api/", 1)
             code, payload = _autobot_proxy_json("POST", sub, body=body, timeout=10.0)
             self._send_json(payload, code)
+            return
+
+        # Live Agent Fleet, Konsole Control & Hardware Telemetry HUD
+        if path == "/api/fleet" or path.startswith("/api/fleet/"):
+            self._delegate_module("fleet_hud", "POST", parsed)
             return
 
         # Project Bots & Zoth Bolt (bolt.diy) POST endpoints

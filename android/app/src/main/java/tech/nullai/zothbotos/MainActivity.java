@@ -1641,21 +1641,24 @@ public class MainActivity extends AppCompatActivity {
                         action = "tab:chat";
                         break;
                     case KeyEvent.KEYCODE_2:
-                        action = "tab:bots";
+                        action = "tab:hud";
                         break;
                     case KeyEvent.KEYCODE_3:
-                        action = "tab:bolt";
+                        action = "tab:bots";
                         break;
                     case KeyEvent.KEYCODE_4:
-                        action = "tab:convos";
+                        action = "tab:bolt";
                         break;
                     case KeyEvent.KEYCODE_5:
-                        action = "tab:social";
+                        action = "tab:convos";
                         break;
                     case KeyEvent.KEYCODE_6:
-                        action = "tab:cove";
+                        action = "tab:social";
                         break;
                     case KeyEvent.KEYCODE_7:
+                        action = "tab:cove";
+                        break;
+                    case KeyEvent.KEYCODE_8:
                         action = "tab:system";
                         break;
                     case KeyEvent.KEYCODE_N:
